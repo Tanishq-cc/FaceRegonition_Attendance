@@ -1,0 +1,100 @@
+# Backend .gitignore
+
+# Environment Variables
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environments
+venv/
+ENV/
+env/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Database
+*.db
+*.sqlite3
+*.sqlite3-journal
+
+# Media Files (User Uploads)
+media/
+!media/.gitkeep
+
+# Static Files
+staticfiles/
+static/
+!static/.gitkeep
+
+# Logs
+logs/
+*.log
+*.pot
+
+# Testing
+.tox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+.hypothesis/
+.pytest_cache/
+htmlcov/
+
+# Django
+*.pyc
+.Python
+local_settings.py
+db.sqlite3
+
+# Temporary Files
+*.tmp
+*.bak
+*.swp
+.temp/
+
+# OS Specific
+Thumbs.db
+ehthumbs.db
+.AppleDouble
+.LSOverride
+
+# Project Specific
+face_encodings/
+dataset/
+!dataset/.gitkeep
+!face_encodings/.gitkeep

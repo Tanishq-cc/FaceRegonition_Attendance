@@ -1,0 +1,95 @@
+# ===================================
+# Python / Django
+# ===================================
+*.pyc
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+*.egg-info/
+dist/
+build/
+*.egg
+*.whl
+
+
+# Django specific
+*.log
+db.sqlite3
+db.sqlite3-journal
+/media/
+/staticfiles/
+local_settings.py
+
+# Django migrations (optional - usually committed)
+# */migrations/*.py
+# !*/migrations/__init__.py
+
+# ===================================
+# Node / React
+# ===================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnp
+.pnp.js
+coverage/
+build/
+.DS_Store
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# ===================================
+# IDE / Editor
+# ===================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# ===================================
+# OS
+# ===================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+
+# ===================================
+# Project Specific
+# ===================================
+/backend/media/faces/*
+!/backend/media/faces/.gitkeep
+/backend/ai_model/dataset/*
+!/backend/ai_model/dataset/.gitkeep
+/backend/ai_model/encodings/*
+!/backend/ai_model/encodings/.gitkeep
+
+# Environment variables
+.env
+*.env
+
+# Sensitive files
+backend/attendance_system/settings_local.py
+credentials.json
+secrets.json
+
+# Test files
+*.test.js.snap
