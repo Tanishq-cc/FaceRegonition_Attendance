@@ -4,8 +4,6 @@ import "./Dashboard.css";
 
 function StudentDashboard({ student, onLogout }) {
   const [activeTab, setActiveTab] = useState("attendance");
-  const [videoRef, setVideoRef] = useState(null);
-  const [canvasRef, setCanvasRef] = useState(null);
   const [attendanceResult, setAttendanceResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [stream, setStream] = useState(null);
@@ -16,8 +14,6 @@ function StudentDashboard({ student, onLogout }) {
   const canvasRefActual = useRef(null);
 
   useEffect(() => {
-    setVideoRef(videoRefActual);
-    setCanvasRef(canvasRefActual);
     return () => {
       if (stream) {
         stream.getTracks().forEach((track) => track.stop());
@@ -91,25 +87,27 @@ function StudentDashboard({ student, onLogout }) {
     }
   };
 
-  const fetchHistory = async () => {
-    setHistoryLoading(true);
-    try {
-      const res = await API.get(
-        `attendance/student/${student.id}/history/`
-      );
-      setHistory(res.data);
-    } catch (err) {
-      console.error("Error fetching history:", err);
-    } finally {
-      setHistoryLoading(false);
-    }
-  };
-
   useEffect(() => {
-    if (activeTab === "history") {
-      fetchHistory();
+    if (activeTab !== "history") {
+      return;
     }
-  }, [activeTab]);
+
+    const fetchHistory = async () => {
+      setHistoryLoading(true);
+      try {
+        const res = await API.get(
+          `attendance/student/${student.id}/history/`
+        );
+        setHistory(res.data);
+      } catch (err) {
+        console.error("Error fetching history:", err);
+      } finally {
+        setHistoryLoading(false);
+      }
+    };
+
+    fetchHistory();
+  }, [activeTab, student.id]);
 
   return (
     <div className="dashboard-container">

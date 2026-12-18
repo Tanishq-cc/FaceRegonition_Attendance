@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import API from "../services/api";
 import AttendanceAnalytics from "./AttendanceAnalytics";
 import "./AdminDashboard.css";
@@ -47,34 +47,15 @@ function AdminDashboard({ admin, onLogout }) {
   const [attendanceError, setAttendanceError] = useState(null);
 
   // ============================================================================
-  // FETCH DATA ON COMPONENT MOUNT
-  // ============================================================================
-  useEffect(() => {
-    fetchStudents();
-    fetchStatistics();
-    if (activeTab === "monitoring") {
-      fetchAttendanceData();
-    }
-  }, []);
-
-  // Refetch attendance data when tab changes
-  useEffect(() => {
-    if (activeTab === "monitoring") {
-      fetchAttendanceData();
-    }
-  }, [activeTab]);
-
-  // ============================================================================
   // API CALLS - STUDENTS
   // ============================================================================
-  const fetchStudents = async () => {
+  const fetchStudents = useCallback(async () => {
     setStudentsLoading(true);
     setStudentsError(null);
 
     try {
       const response = await API.get("students/admin/students/");
       setStudents(response.data.students || []);
-      applySearchAndSort(response.data.students || []);
     } catch (err) {
       console.error("Error fetching students:", err);
       setStudentsError(
@@ -84,9 +65,9 @@ function AdminDashboard({ admin, onLogout }) {
     } finally {
       setStudentsLoading(false);
     }
-  };
+  }, []);
 
-  const fetchStatistics = async () => {
+  const fetchStatistics = useCallback(async () => {
     setStatsLoading(true);
 
     try {
@@ -97,9 +78,9 @@ function AdminDashboard({ admin, onLogout }) {
     } finally {
       setStatsLoading(false);
     }
-  };
+  }, []);
 
-  const fetchAttendanceData = async () => {
+  const fetchAttendanceData = useCallback(async () => {
     setAttendanceLoading(true);
     setAttendanceError(null);
 
@@ -115,54 +96,14 @@ function AdminDashboard({ admin, onLogout }) {
     } finally {
       setAttendanceLoading(false);
     }
-  };
-
-  const deleteStudent = async () => {
-    if (!deleteModal.studentId) return;
-
-    setDeleteLoading(true);
-
-    try {
-      await API.delete(`students/admin/delete/${deleteModal.studentId}/`);
-
-      // Remove student from list
-      setStudents(
-        students.filter((s) => s.id !== deleteModal.studentId)
-      );
-
-      // Close modal and refresh
-      setDeleteModal({ isOpen: false, studentId: null, studentName: "" });
-      fetchStudents();
-      fetchStatistics();
-      
-      // Show success message
-      setAddStudentMessage({
-        type: "success",
-        text: `✓ Student "${deleteModal.studentName}" deleted successfully!`,
-      });
-      setTimeout(() => {
-        setAddStudentMessage({ type: "", text: "" });
-      }, 4000);
-    } catch (err) {
-      console.error("Error deleting student:", err);
-      setAddStudentMessage({
-        type: "error",
-        text:
-          err.response?.data?.error ||
-          "Error deleting student. Please try again.",
-      });
-    } finally {
-      setDeleteLoading(false);
-    }
-  };
+  }, []);
 
   // ============================================================================
   // SEARCH, FILTER & SORT
   // ============================================================================
-  const applySearchAndSort = (studentsArray) => {
+  const applySearchAndSort = useCallback((studentsArray) => {
     let filtered = Array.isArray(studentsArray) ? [...studentsArray] : [];
 
-    // Apply search
     if (searchTerm.trim()) {
       const term = searchTerm.toLowerCase();
       filtered = filtered.filter(
@@ -173,7 +114,6 @@ function AdminDashboard({ admin, onLogout }) {
       );
     }
 
-    // Apply sort
     switch (sortBy) {
       case "name":
         filtered.sort((a, b) => a.name.localeCompare(b.name));
@@ -209,11 +149,61 @@ function AdminDashboard({ admin, onLogout }) {
     }
 
     setFilteredStudents(filtered);
-  };
+  }, [searchTerm, sortBy]);
+
+  useEffect(() => {
+    fetchStudents();
+    fetchStatistics();
+  }, [fetchStudents, fetchStatistics]);
+
+  useEffect(() => {
+    if (activeTab === "monitoring") {
+      fetchAttendanceData();
+    }
+  }, [activeTab, fetchAttendanceData]);
 
   useEffect(() => {
     applySearchAndSort(students);
-  }, [searchTerm, sortBy, students]);
+  }, [applySearchAndSort, students]);
+
+  const deleteStudent = async () => {
+    if (!deleteModal.studentId) return;
+
+    setDeleteLoading(true);
+
+    try {
+      await API.delete(`students/admin/delete/${deleteModal.studentId}/`);
+
+      // Remove student from list
+      setStudents(
+        students.filter((s) => s.id !== deleteModal.studentId)
+      );
+
+      // Close modal and refresh
+      setDeleteModal({ isOpen: false, studentId: null, studentName: "" });
+      fetchStudents();
+      fetchStatistics();
+
+      // Show success message
+      setAddStudentMessage({
+        type: "success",
+        text: `✓ Student "${deleteModal.studentName}" deleted successfully!`,
+      });
+      setTimeout(() => {
+        setAddStudentMessage({ type: "", text: "" });
+      }, 4000);
+    } catch (err) {
+      console.error("Error deleting student:", err);
+      setAddStudentMessage({
+        type: "error",
+        text:
+          err.response?.data?.error ||
+          "Error deleting student. Please try again.",
+      });
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
 
   // ============================================================================
   // ADD STUDENT HANDLERS

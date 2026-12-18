@@ -13,7 +13,6 @@ import axios from 'axios';
 // ============================================================================
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://127.0.0.1:8000/api/';
-const SESSION_TIMEOUT = parseInt(process.env.REACT_APP_SESSION_TIMEOUT) || 3600000; // 1 hour
 const LOG_LEVEL = process.env.REACT_APP_LOG_LEVEL || 'info';
 
 // ============================================================================
@@ -162,7 +161,7 @@ const handleApiError = (error) => {
   let details = null;
   
   if (error.response) {
-    const { status, data } = error.response;
+    const { data } = error.response;
     
     // Extract message from response
     if (data.message) {

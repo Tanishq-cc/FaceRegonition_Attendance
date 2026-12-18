@@ -31,7 +31,7 @@ function App() {
     } else {
       setAuthMode("role-select");
     }
-  }, []);
+  }, [admin, student]);
 
   const handleStudentLogin = (studentData) => {
     localStorage.setItem("student", JSON.stringify(studentData));
