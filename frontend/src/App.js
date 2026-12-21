@@ -48,10 +48,12 @@ function App() {
   const handleLogout = (type) => {
     if (type === "student") {
       localStorage.removeItem("student");
+      localStorage.removeItem("auth_token");
       setStudent(null);
       setAuthMode("role-select");
     } else if (type === "admin") {
       localStorage.removeItem("admin");
+      localStorage.removeItem("auth_token");
       setAdmin(null);
       setAuthMode("role-select");
     }

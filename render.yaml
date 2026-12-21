@@ -1,23 +1,28 @@
 services:
   - type: web
     name: face-attendance-api
-    runtime: docker
+    runtime: python
     plan: starter
-    dockerfilePath: ./backend/Dockerfile
-    dockerContext: ./backend
+    rootDir: backend
+    buildCommand: bash build.sh
+    startCommand: gunicorn attendance_system.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 --access-logfile - --error-logfile -
     healthCheckPath: /health/
     preDeployCommand: python manage.py migrate --noinput
     disk:
       name: face-attendance-media
-      mountPath: /app/media
+      mountPath: /var/data
       sizeGB: 1
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.18
       - key: SECRET_KEY
         generateValue: true
       - key: DEBUG
         value: "False"
       - key: ALLOWED_HOSTS
         value: localhost,127.0.0.1
+      - key: MEDIA_ROOT
+        value: /var/data
       - key: DB_ENGINE
         value: django.db.backends.mysql
       - key: DB_NAME

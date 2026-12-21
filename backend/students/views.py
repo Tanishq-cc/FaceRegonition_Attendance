@@ -1,9 +1,7 @@
 import hashlib
 import logging
 import os
-import random
 import secrets
-import string
 from datetime import timedelta
 from smtplib import SMTPException
 
@@ -24,6 +22,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAdminUser
 from rest_framework import status
 from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import AccessToken
 from .models import SignupVerificationCode, Student
 from .serializers import StudentCreateSerializer
 from attendance.models import FaceEncoding
@@ -205,24 +204,16 @@ def admin_login(request):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # Log the user in to create a session cookie for subsequent requests
-        try:
-            login(request, user)
-        except Exception:
-            logger.warning("Could not create login session for admin user")
-
-        # Ensure a CSRF token cookie is set so client can send it on future unsafe requests
-        try:
-            csrf_token = get_token(request)
-        except Exception:
-            csrf_token = None
+        login(request, user)
+        csrf_token = get_token(request)
 
         resp_data = {
             "id": user.id,
             "username": user.username,
             "email": user.email,
             "is_staff": user.is_staff,
-            "is_superuser": user.is_superuser
+            "is_superuser": user.is_superuser,
+            "access": str(AccessToken.for_user(user)),
         }
 
         response = Response(resp_data, status=status.HTTP_200_OK)
@@ -725,7 +716,49 @@ def admin_dashboard_statistics(request):
 # =========================
 def generate_reset_code():
     """Generate a 6-digit reset code"""
-    return ''.join(random.choices(string.digits, k=6))
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def _password_reset_code_response(username, email, cache_key, account_type):
+    reset_code = generate_reset_code()
+    cache.set(cache_key, reset_code, timeout=900)
+
+    if settings.DEBUG:
+        return Response({
+            "message": "Reset code generated successfully",
+            "reset_code": reset_code,
+            "expires_in": "15 minutes",
+            "username": username,
+        }, status=status.HTTP_200_OK)
+
+    try:
+        sent = send_mail(
+            subject="Your attendance system password reset code",
+            message=f"Your password reset code is {reset_code}. It expires in 15 minutes.",
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[email],
+            fail_silently=False,
+        )
+    except (SMTPException, OSError):
+        cache.delete(cache_key)
+        logger.exception("Could not send %s password reset email", account_type)
+        return Response(
+            {"error": "Could not send the reset email. Please try again later."},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    if not sent:
+        cache.delete(cache_key)
+        logger.error("Could not send %s password reset email", account_type)
+        return Response(
+            {"error": "Could not send the reset email. Please try again later."},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    return Response(
+        {"message": "If the account exists, a reset code has been sent to its registered email address."},
+        status=status.HTTP_200_OK,
+    )
 
 
 @api_view(["POST"])
@@ -748,25 +781,20 @@ def admin_forgot_password(request):
         )
     
     try:
-        user = User.objects.get(username=username)
-        
-        # Generate 6-digit reset code
-        reset_code = generate_reset_code()
-        
-        # Store code in cache with 15 minute expiry
+        user = User.objects.get(username=username, is_staff=True)
         cache_key = f"admin_reset_{username}"
-        cache.set(cache_key, reset_code, timeout=900)  # 15 minutes
-        
-        logger.info(f"Password reset code for admin '{username}': {reset_code}")
-        
-        return Response({
-            "message": "Reset code generated successfully",
-            "reset_code": reset_code,  # In production, send via email instead
-            "expires_in": "15 minutes",
-            "username": username
-        }, status=status.HTTP_200_OK)
-        
+        return _password_reset_code_response(
+            username,
+            user.email,
+            cache_key,
+            "admin",
+        )
     except User.DoesNotExist:
+        if not settings.DEBUG:
+            return Response(
+                {"message": "If the account exists, a reset code has been sent to its registered email address."},
+                status=status.HTTP_200_OK,
+            )
         return Response(
             {"error": "Admin user not found"},
             status=status.HTTP_404_NOT_FOUND
@@ -807,7 +835,7 @@ def admin_reset_password(request):
         )
     
     try:
-        # Verify reset code from cache
+        user = User.objects.get(username=username, is_staff=True)
         cache_key = f"admin_reset_{username}"
         stored_code = cache.get(cache_key)
         
@@ -824,7 +852,6 @@ def admin_reset_password(request):
             )
         
         # Reset password
-        user = User.objects.get(username=username)
         user.set_password(new_password)
         user.save()
         
@@ -872,25 +899,19 @@ def student_forgot_password(request):
     
     try:
         student = Student.objects.get(username=username)
-        
-        # Generate 6-digit reset code
-        reset_code = generate_reset_code()
-        
-        # Store code in cache with 15 minute expiry
         cache_key = f"student_reset_{username}"
-        cache.set(cache_key, reset_code, timeout=900)  # 15 minutes
-        
-        logger.info(f"Password reset code for student '{username}': {reset_code}")
-        
-        return Response({
-            "message": "Reset code generated successfully",
-            "reset_code": reset_code,  # In production, send via email instead
-            "expires_in": "15 minutes",
-            "username": username,
-            "email": student.email
-        }, status=status.HTTP_200_OK)
-        
+        return _password_reset_code_response(
+            username,
+            student.email,
+            cache_key,
+            "student",
+        )
     except Student.DoesNotExist:
+        if not settings.DEBUG:
+            return Response(
+                {"message": "If the account exists, a reset code has been sent to its registered email address."},
+                status=status.HTTP_200_OK,
+            )
         return Response(
             {"error": "Student not found"},
             status=status.HTTP_404_NOT_FOUND

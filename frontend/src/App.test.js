@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from './App';
+import AdminLogin from './components/AdminLogin';
 import StudentSignup from './components/StudentSignup';
 import AdminSignup from './components/AdminSignup';
 import API, { adminAPI, studentAPI } from './services/api';
@@ -8,9 +9,68 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
 test('API uses the current host by default for local session cookies', () => {
   expect(API.defaults.baseURL).toBe(
     `http://${window.location.hostname}:8000/api/`
+  );
+});
+
+test('student API login maps the backend top-level response', async () => {
+  jest.spyOn(API, 'post').mockResolvedValue({
+    data: {
+      id: 2,
+      student_id: 2,
+      username: 'student',
+      name: 'Student Name',
+      email: 'student@example.com',
+    },
+  });
+
+  const result = await studentAPI.login('student', 'safe-password');
+
+  expect(result.success).toBe(true);
+  expect(result.data.username).toBe('student');
+  expect(JSON.parse(localStorage.getItem('student')).id).toBe(2);
+});
+
+test('admin login stores the access token returned by the backend', async () => {
+  jest.spyOn(API, 'post').mockResolvedValue({
+    data: {
+      id: 1,
+      username: 'admin',
+      email: 'admin@example.com',
+      is_staff: true,
+      is_superuser: true,
+      access: 'short-lived-access-token',
+    },
+  });
+  const onLogin = jest.fn();
+  render(
+    <AdminLogin
+      onLogin={onLogin}
+      onBack={() => {}}
+      onForgotPassword={() => {}}
+      onSignup={() => {}}
+    />
+  );
+
+  fireEvent.change(screen.getByLabelText(/username/i), {
+    target: { value: 'admin' },
+  });
+  fireEvent.change(screen.getByLabelText(/password/i), {
+    target: { value: 'safe-password' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^login$/i }));
+
+  await waitFor(() => {
+    expect(localStorage.getItem('auth_token')).toBe('short-lived-access-token');
+  });
+  expect(onLogin).toHaveBeenCalledWith(
+    expect.objectContaining({ username: 'admin' })
   );
 });
 

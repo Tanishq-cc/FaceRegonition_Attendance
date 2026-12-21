@@ -4,9 +4,17 @@ Production-Grade Configuration with Environment Variables
 """
 
 from pathlib import Path
+from datetime import timedelta
 import os
 import logging.config
+import sys
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
+
+if sys.platform == "linux":
+    import pymysql
+
+    pymysql.install_as_MySQLdb()
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -19,9 +27,13 @@ load_dotenv(dotenv_path=env_path)
 # SECURITY SETTINGS - CRITICAL FOR PRODUCTION
 # ============================================================================
 
-# Load from .env file, use secure defaults
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-change-this-in-production')
-DEBUG = os.getenv('DEBUG', 'False') == 'True'
+# Load from .env file, use a development-only fallback for local runs.
+DEBUG = os.getenv('DEBUG', 'False').strip().lower() == 'true'
+SECRET_KEY = os.getenv('SECRET_KEY')
+if not SECRET_KEY:
+    if not DEBUG:
+        raise ImproperlyConfigured("SECRET_KEY must be configured outside development.")
+    SECRET_KEY = 'django-insecure-local-development-only'
 
 # Parse allowed hosts from environment variable
 ALLOWED_HOSTS = [
@@ -148,6 +160,34 @@ WSGI_APPLICATION = 'attendance_system.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
+if not DEBUG:
+    required_database_settings = (
+        'DB_NAME',
+        'DB_USER',
+        'DB_PASSWORD',
+        'DB_HOST',
+    )
+    missing_database_settings = [
+        key for key in required_database_settings if not os.getenv(key)
+    ]
+    if missing_database_settings:
+        raise ImproperlyConfigured(
+            "Missing production database settings: "
+            + ", ".join(missing_database_settings)
+        )
+    if os.getenv('DB_HOST', '').lower() in {'localhost', '127.0.0.1'}:
+        raise ImproperlyConfigured(
+            "Production DB_HOST must point to a reachable MySQL server."
+        )
+
+database_options = {
+    'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
+    'charset': 'utf8mb4',
+}
+database_ssl_ca = os.getenv('DB_SSL_CA')
+if database_ssl_ca:
+    database_options['ssl'] = {'ca': database_ssl_ca}
+
 DATABASES = {
     'default': {
         'ENGINE': os.getenv('DB_ENGINE', 'django.db.backends.mysql'),
@@ -158,10 +198,7 @@ DATABASES = {
         'PORT': os.getenv('DB_PORT', '3306'),
         'CHARSET': 'utf8mb4',
         'COLLATION': 'utf8mb4_unicode_ci',
-        'OPTIONS': {
-            'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
-            'charset': 'utf8mb4',
-        }
+        'OPTIONS': database_options,
     }
 }
 
@@ -228,7 +265,7 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STORAGES = {
     'default': {
@@ -245,7 +282,7 @@ STORAGES = {
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = Path(os.getenv('MEDIA_ROOT', str(BASE_DIR / 'media')))
 
 # ============================================================================
 # REST FRAMEWORK CONFIGURATION
@@ -253,6 +290,7 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
@@ -277,6 +315,11 @@ REST_FRAMEWORK = {
         'anon': '100/hour',
         'user': '1000/hour'
     }
+}
+
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(hours=8),
+    'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
 # ============================================================================

@@ -25,7 +25,9 @@ function StudentForgotPassword({ onBack, onSuccess }) {
       });
 
       setMessage(
-        `Reset code: ${response.data.reset_code} (Valid for ${response.data.expires_in})`
+        response.data.reset_code
+          ? `Reset code: ${response.data.reset_code} (Valid for ${response.data.expires_in})`
+          : response.data.message
       );
       setStep(2);
     } catch (err) {

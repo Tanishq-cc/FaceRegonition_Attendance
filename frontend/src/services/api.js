@@ -14,8 +14,13 @@ import axios from 'axios';
 
 const API_HOST =
   typeof window === 'undefined' ? '127.0.0.1' : window.location.hostname;
-export const API_URL =
-  process.env.REACT_APP_API_URL || `http://${API_HOST}:8000/api/`;
+const configuredApiUrl = (process.env.REACT_APP_API_URL || '').trim();
+if (process.env.NODE_ENV === 'production' && !configuredApiUrl) {
+  throw new Error('REACT_APP_API_URL must point to the deployed Django API in production.');
+}
+export const API_URL = configuredApiUrl
+  ? `${configuredApiUrl.replace(/\/+$/, '')}/`
+  : `http://${API_HOST}:8000/api/`;
 const LOG_LEVEL = process.env.REACT_APP_LOG_LEVEL || 'info';
 
 // ============================================================================
@@ -122,12 +127,13 @@ API.interceptors.response.use(
       // Handle specific status codes
       switch (status) {
         case 401:
-          // Unauthorized - clear session and redirect to login
-          logger.warn('Unauthorized - clearing session');
-          localStorage.removeItem('student');
-          localStorage.removeItem('admin');
-          localStorage.removeItem('auth_token');
-          window.location.href = '/';
+          if (!error.config?.url?.endsWith('/login/')) {
+            logger.warn('Unauthorized - clearing session');
+            localStorage.removeItem('student');
+            localStorage.removeItem('admin');
+            localStorage.removeItem('auth_token');
+            window.location.href = '/';
+          }
           break;
           
         case 403:
@@ -223,7 +229,7 @@ export const studentAPI = {
   login: async (username, password) => {
     try {
       const response = await API.post('students/login/', { username, password });
-      const student = response.data.student;
+      const student = response.data;
       
       // Store session
       localStorage.setItem('student', JSON.stringify(student));
@@ -288,7 +294,11 @@ export const adminAPI = {
 
   login: async (username, password) => {
     try {
+      localStorage.removeItem('auth_token');
       const response = await API.post('students/admin/login/', { username, password });
+      if (!response.data.access) {
+        throw new Error('Admin login response did not include an access token.');
+      }
       const admin = {
         id: response.data.id,
         username: response.data.username,
@@ -297,8 +307,8 @@ export const adminAPI = {
         is_superuser: response.data.is_superuser,
       };
 
-      // Store session (no token returned; backend uses session cookie)
       localStorage.setItem('admin', JSON.stringify(admin));
+      localStorage.setItem('auth_token', response.data.access);
 
       logger.log('Admin login successful:', admin.username);
 

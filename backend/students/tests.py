@@ -214,6 +214,31 @@ class AdminRegistrationTests(APITestCase):
         dashboard_response = self.client.get(reverse("admin_attendance_dashboard"))
         self.assertEqual(dashboard_response.status_code, 200)
 
+    def test_admin_login_access_token_authorizes_requests_without_session_cookie(self):
+        User.objects.create_user(
+            username="office-manager",
+            password="Blue!Willow_7419",
+            is_staff=True,
+        )
+
+        login_response = self.client.post(
+            reverse("admin_login"),
+            {
+                "username": "office-manager",
+                "password": "Blue!Willow_7419",
+            },
+            format="json",
+        )
+
+        self.assertEqual(login_response.status_code, 200)
+        access_token = login_response.data["access"]
+        self.client.cookies.pop("sessionid", None)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
+
+        dashboard_response = self.client.get(reverse("admin_dashboard_statistics"))
+
+        self.assertEqual(dashboard_response.status_code, 200)
+
     def test_staff_account_can_access_admin_dashboard(self):
         user = User.objects.create_user(
             username="office-manager",
@@ -237,3 +262,83 @@ class AdminRegistrationTests(APITestCase):
             with self.subTest(endpoint=endpoint):
                 response = self.client.get(reverse(endpoint))
                 self.assertIn(response.status_code, (401, 403))
+
+
+class PasswordResetTests(APITestCase):
+    def setUp(self):
+        self.email_settings = override_settings(
+            DEBUG=False,
+            EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+            DEFAULT_FROM_EMAIL="attendance@example.com",
+        )
+        self.email_settings.enable()
+        self.addCleanup(self.email_settings.disable)
+        cache.clear()
+        mail.outbox.clear()
+        self.addCleanup(cache.clear)
+
+    def test_admin_reset_code_is_emailed_and_not_returned_in_production(self):
+        User.objects.create_user(
+            username="office-manager",
+            email="office@example.com",
+            password="OriginalPassword_123",
+            is_staff=True,
+        )
+
+        response = self.client.post(
+            reverse("admin_forgot_password"),
+            {"username": "office-manager"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("reset_code", response.data)
+        self.assertEqual(mail.outbox[-1].to, ["office@example.com"])
+        self.assertRegex(mail.outbox[-1].body, r"\b\d{6}\b")
+
+    def test_student_reset_code_is_emailed_and_not_returned_in_production(self):
+        Student.objects.create(
+            username="newstudent",
+            password="OriginalPassword_123",
+            name="New Student",
+            email="student@example.com",
+        )
+
+        response = self.client.post(
+            reverse("student_forgot_password"),
+            {"username": "newstudent"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("reset_code", response.data)
+        self.assertEqual(mail.outbox[-1].to, ["student@example.com"])
+        self.assertRegex(mail.outbox[-1].body, r"\b\d{6}\b")
+
+    def test_student_reset_uses_emailed_code_and_hashes_new_password(self):
+        student = Student.objects.create(
+            username="newstudent",
+            password="OriginalPassword_123",
+            name="New Student",
+            email="student@example.com",
+        )
+        self.client.post(
+            reverse("student_forgot_password"),
+            {"username": student.username},
+            format="json",
+        )
+        reset_code = re.search(r"\b\d{6}\b", mail.outbox[-1].body).group()
+
+        response = self.client.post(
+            reverse("student_reset_password"),
+            {
+                "username": student.username,
+                "reset_code": reset_code,
+                "new_password": "ReplacementPassword_123",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        student.refresh_from_db()
+        self.assertTrue(student.check_password("ReplacementPassword_123"))

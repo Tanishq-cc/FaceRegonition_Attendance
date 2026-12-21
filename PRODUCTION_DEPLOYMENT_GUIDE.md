@@ -27,11 +27,11 @@ The **AI Face Recognition Attendance System** is a full-stack, production-grade 
 - **Database Management**: MySQL backend with proper relationship modeling
 
 **Technology Stack**:
-- **Backend**: Django 5.2.10, Django REST Framework
+- **Backend**: Django 5.0.1, Django REST Framework
 - **Frontend**: React.js with professional UI components
 - **Database**: MySQL
 - **Face Recognition**: face_recognition library, OpenCV, NumPy
-- **Deployment**: Docker (optional), Traditional server hosting
+- **Deployment**: Render native Python runtime with an external managed MySQL database
 
 ---
 
@@ -104,30 +104,17 @@ The **AI Face Recognition Attendance System** is a full-stack, production-grade 
 ## Prerequisites
 
 ### System Requirements
-- **Python**: 3.9 or higher
+- **Python**: 3.11.18 for the Render deployment
 - **Node.js**: 14.0 or higher (for React frontend)
 - **MySQL**: 5.7 or higher
 - **RAM**: 4GB minimum
 - **Storage**: 2GB minimum
 - **OS**: Linux/macOS/Windows
 
-### Required Libraries
-```bash
-# Backend
-Django==5.2.10
-djangorestframework==3.14.0
-django-cors-headers==4.3.0
-Pillow==10.1.0
-opencv-python==4.8.1.78
-face-recognition==1.3.5
-numpy==1.24.3
-mysqlclient==2.2.0
-python-dotenv==1.0.0
-
-# Frontend
-react==18.x
-axios==1.6.x
-```
+Install the exact, platform-specific backend dependency set from
+[`backend/requirements.txt`](./backend/requirements.txt). It keeps the desktop
+OpenCV package for local development and selects headless OpenCV plus the
+PyMySQL adapter on Linux; the MySQL schema and migrations remain unchanged.
 
 ---
 
@@ -204,10 +191,10 @@ npm start
 ### Backend Configuration (.env)
 
 ```ini
-# Django Settings
-DEBUG=False
-SECRET_KEY=your-very-secure-secret-key-here
-ALLOWED_HOSTS=localhost,127.0.0.1,your-domain.com
+# Local Django Settings
+DEBUG=True
+SECRET_KEY=your-local-development-key
+ALLOWED_HOSTS=localhost,127.0.0.1
 
 # Database
 DB_ENGINE=django.db.backends.mysql
@@ -217,8 +204,9 @@ DB_PASSWORD=your-secure-password
 DB_HOST=localhost
 DB_PORT=3306
 
-# CORS (Restrict to your frontend URLs)
-CORS_ALLOWED_ORIGINS=http://localhost:3000,https://your-domain.com
+# Local CORS / CSRF origins
+CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+CSRF_TRUSTED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 
 # Face Recognition
 FACE_ENCODING_MODEL=hog  # or 'cnn' for better accuracy
@@ -238,42 +226,64 @@ REACT_APP_SESSION_TIMEOUT=3600000
 REACT_APP_LOG_LEVEL=info
 ```
 
-### Render API with Vercel Frontend
+### Render Native Python API with Vercel Frontend
 
-The backend deployment blueprint is in `render.yaml`. Create a Render Blueprint
-from this repository and provide the prompted `DB_*` values for a MySQL server
-that Render can reach, plus `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and
-`DEFAULT_FROM_EMAIL`. Do not commit credentials to the repository. For Gmail,
-use an App Password rather than the account password.
+The root `render.yaml` deploys Django from `backend/` with Render's native
+Python runtime; it does not use Docker. Pin the runtime to Python 3.11.18 to
+match the tested local backend environment. The build installs the Python
+requirements and collects Django static files. Render runs migrations before
+deploying and starts Gunicorn on the platform-provided `$PORT`.
 
-The blueprint provisions a paid Render web service and a 1 GB persistent disk
-for uploaded face photos. It sets the current Vercel site as the allowed CORS
-and CSRF origin; update both values in `render.yaml` if the frontend uses a
-different domain.
+Render does not provision a managed MySQL database in this Blueprint. Use an
+external managed MySQL service (for example Aiven or AWS RDS), and set the
+prompted `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, and `DB_PORT` values
+on the Render service. If the provider requires a CA certificate, add
+`DB_SSL_CA` as the certificate's path in the service environment. Do not use
+`localhost` for the production database host.
 
-After Render deploys the API, set this in the Vercel project’s
-**Settings → Environment Variables** and redeploy the frontend:
+The Blueprint uses a paid Render web service with a 1 GB persistent disk
+mounted at `/var/data`; `MEDIA_ROOT` points there so uploaded face photos
+survive deploys and restarts. WhiteNoise serves collected static files.
+Update the Blueprint's `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` values
+if the Vercel URL changes. Set SMTP values in Render's environment to enable
+email verification; use an email-provider App Password, never the mailbox
+password.
+
+After creating the Render service, set the following in the Vercel project
+under **Settings → Environment Variables**, then redeploy:
 
 ```ini
 REACT_APP_API_URL=https://<your-render-service>.onrender.com/api/
 ```
 
-`frontend/.env.example` contains a localhost URL for local development only.
-The ignored `backend/.env` file configures local runs; it does not configure
-Render or Vercel.
+The production frontend throws a clear configuration error if
+`REACT_APP_API_URL` is missing, rather than silently sending requests to the
+Vercel host. Local development keeps using
+`http://<current-local-host>:8000/api/` by default.
+
+Admin login returns an eight-hour JWT access token for protected API requests,
+so Vercel-to-Render authentication does not depend on third-party session
+cookies. Session authentication remains enabled for local development and the
+Django admin. Create the production admin in the Render Shell, which connects
+to the production database:
+
+```bash
+python manage.py createsuperuser
+```
+
+Production student accounts are also separate from local accounts; register
+them against the deployed API or migrate the data deliberately. The ignored
+`backend/.env` only configures local runs and does not configure Render or
+Vercel.
 
 ### Security Settings for Production
 
-**Update `backend/attendance_system/settings.py`**:
+Production settings are read from the hosting environment. The Render
+Blueprint sets `DEBUG=False`, a generated `SECRET_KEY`, the Vercel origins,
+MySQL connection variables, and the media disk path. Admin API calls use
+short-lived bearer tokens; do not put account credentials in frontend
+environment variables.
 
-```python
-# Use environment variables
-DEBUG = False
-SECURE_SSL_REDIRECT = True
-SESSION_COOKIE_SECURE = True
-CSRF_COOKIE_SECURE = True
-ALLOWED_HOSTS = ['your-domain.com', 'www.your-domain.com']
-```
 
 ---
 
@@ -370,19 +380,17 @@ Request:
 
 Response:
 {
-  "success": true,
-  "student": {
-    "id": 1,
-    "username": "student_001",
-    "name": "John Doe",
-    "email": "john@example.com"
-  }
+  "id": 1,
+  "student_id": 1,
+  "username": "student_001",
+  "name": "John Doe",
+  "email": "john@example.com"
 }
 ```
 
 #### Admin Login
 ```
-POST /api/users/login/
+POST /api/students/admin/login/
 Content-Type: application/json
 
 Request:
@@ -393,13 +401,12 @@ Request:
 
 Response:
 {
-  "success": true,
-  "user": {
-    "id": 1,
-    "username": "admin_user",
-    "first_name": "Admin",
-    "is_staff": true
-  }
+  "id": 1,
+  "username": "admin_user",
+  "email": "admin@example.com",
+  "is_staff": true,
+  "is_superuser": true,
+  "access": "<short-lived-jwt>"
 }
 ```
 

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import API from "../services/api";
+import { adminAPI } from "../services/api";
 import "./Auth.css";
 
 function AdminLogin({ onLogin, onBack, onForgotPassword, onSignup, successMessage }) {
@@ -20,26 +20,12 @@ function AdminLogin({ onLogin, onBack, onForgotPassword, onSignup, successMessag
     }
 
     try {
-      const res = await API.post("students/admin/login/", {
-        username: username.trim(),
-        password,
-      });
-
-      // Store admin data
-      const adminData = {
-        id: res.data.id,
-        username: res.data.username,
-        email: res.data.email,
-        is_staff: res.data.is_staff,
-        is_superuser: res.data.is_superuser
-      };
-      
-      localStorage.setItem("admin", JSON.stringify(adminData));
-      onLogin(adminData);
-    } catch (err) {
-      setError(
-        err.response?.data?.error || "Login failed. Please check your credentials."
-      );
+      const result = await adminAPI.login(username.trim(), password);
+      if (!result.success) {
+        setError(result.message || "Login failed. Please check your credentials.");
+        return;
+      }
+      onLogin(result.data);
     } finally {
       setLoading(false);
     }
