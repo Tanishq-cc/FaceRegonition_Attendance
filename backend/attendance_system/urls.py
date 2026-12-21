@@ -1,3 +1,5 @@
+import logging
+
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
@@ -6,11 +8,18 @@ from pymongo.errors import PyMongoError
 
 from mongodb import ping_database
 
+logger = logging.getLogger(__name__)
+
 
 def health_check(request):
     try:
         ping_database()
-    except PyMongoError:
+    except PyMongoError as exc:
+        logger.error(
+            "MongoDB health check failed (%s, code=%s)",
+            type(exc).__name__,
+            getattr(exc, "code", None),
+        )
         return JsonResponse({"status": "unavailable"}, status=503)
     return JsonResponse({"status": "ok"})
 

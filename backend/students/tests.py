@@ -13,6 +13,7 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
+from pymongo.errors import ServerSelectionTimeoutError
 from PIL import Image
 from rest_framework.test import APISimpleTestCase
 
@@ -84,6 +85,19 @@ class HealthCheckTests(MongoApiTestCase):
         self.assertEqual(root_response.status_code, 200)
         self.assertEqual(root_response.json(), {"status": "ok"})
         self.assertEqual(ping.call_count, 2)
+
+    @patch(
+        "attendance_system.urls.ping_database",
+        side_effect=ServerSelectionTimeoutError("private connection details"),
+    )
+    def test_health_endpoint_logs_mongodb_error_without_exposing_details(self, ping):
+        with self.assertLogs("attendance_system.urls", level="ERROR") as logs:
+            response = self.client.get("/health/")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": "unavailable"})
+        self.assertIn("ServerSelectionTimeoutError", logs.output[0])
+        self.assertNotIn("private connection details", logs.output[0])
 
 
 class VercelFaceImageStorageTests(MongoApiTestCase):
