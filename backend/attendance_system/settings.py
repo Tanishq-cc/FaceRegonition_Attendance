@@ -269,6 +269,38 @@ JWT_ACCESS_TOKEN_LIFETIME = timedelta(hours=8)
 # LOGGING CONFIGURATION
 # ============================================================================
 
+log_handlers = {
+    'console': {
+        'class': 'logging.StreamHandler',
+        'formatter': 'simple',
+    },
+}
+standard_log_handlers = ['console']
+application_log_handlers = ['console']
+
+if not IS_VERCEL:
+    logs_dir = BASE_DIR / 'logs'
+    logs_dir.mkdir(exist_ok=True)
+    log_handlers.update({
+        'file': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': logs_dir / 'attendance_system.log',
+            'maxBytes': 1024 * 1024 * 15,
+            'backupCount': 10,
+            'formatter': 'verbose',
+        },
+        'error_file': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': logs_dir / 'errors.log',
+            'maxBytes': 1024 * 1024 * 15,
+            'backupCount': 10,
+            'formatter': 'verbose',
+            'level': 'ERROR',
+        },
+    })
+    standard_log_handlers.append('file')
+    application_log_handlers.extend(['file', 'error_file'])
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -290,53 +322,29 @@ LOGGING = {
             '()': 'django.utils.log.RequireDebugTrue',
         },
     },
-    'handlers': {
-        'console': {
-            'class': 'logging.StreamHandler',
-            'formatter': 'simple',
-        },
-        'file': {
-            'class': 'logging.handlers.RotatingFileHandler',
-            'filename': BASE_DIR / 'logs' / 'attendance_system.log',
-            'maxBytes': 1024 * 1024 * 15,  # 15MB
-            'backupCount': 10,
-            'formatter': 'verbose',
-        },
-        'error_file': {
-            'class': 'logging.handlers.RotatingFileHandler',
-            'filename': BASE_DIR / 'logs' / 'errors.log',
-            'maxBytes': 1024 * 1024 * 15,  # 15MB
-            'backupCount': 10,
-            'formatter': 'verbose',
-            'level': 'ERROR',
-        },
-    },
+    'handlers': log_handlers,
     'loggers': {
         'django': {
-            'handlers': ['console', 'file'],
+            'handlers': standard_log_handlers,
             'level': os.getenv('DJANGO_LOG_LEVEL', 'INFO'),
             'propagate': False,
         },
         'attendance_system': {
-            'handlers': ['console', 'file', 'error_file'],
+            'handlers': application_log_handlers,
             'level': 'DEBUG' if DEBUG else 'INFO',
             'propagate': False,
         },
         'students': {
-            'handlers': ['console', 'file'],
+            'handlers': standard_log_handlers,
             'level': 'DEBUG' if DEBUG else 'INFO',
             'propagate': False,
         },
         'attendance': {
-            'handlers': ['console', 'file'],
+            'handlers': standard_log_handlers,
             'level': 'DEBUG' if DEBUG else 'INFO',
             'propagate': False,
         },
     },
 }
-
-# Create logs directory if it doesn't exist
-logs_dir = BASE_DIR / 'logs'
-logs_dir.mkdir(exist_ok=True)
 
 logging.config.dictConfig(LOGGING)

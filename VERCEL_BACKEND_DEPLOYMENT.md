@@ -81,6 +81,8 @@ account in a separate Vercel database.
 
 Vercel serves collected static files from its CDN. Existing local face photos
 are not automatically transferred to Cloudinary.
+The backend sends logs to Vercel's function console because its deployed
+filesystem is read-only; view them in the deployment's Runtime Logs.
 
 ## Runtime limitations
 
