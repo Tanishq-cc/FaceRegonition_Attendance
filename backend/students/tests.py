@@ -1,14 +1,15 @@
 import re
+import sys
 import tempfile
 from datetime import datetime, timezone
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import mongomock
 import numpy as np
 from django.core import mail
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
@@ -57,47 +58,6 @@ class MongoApiTestCase(APISimpleTestCase):
             content_type="image/png",
         )
 
-    @override_settings(
-        CLOUDINARY_URL="cloudinary://test:test@face-attendance",
-        IS_VERCEL=True,
-    )
-    @patch(
-        "cloudinary.uploader.upload",
-        return_value={"public_id": "face-attendance/student-face"},
-    )
-    def test_face_photos_are_uploaded_as_authenticated_cloudinary_assets(
-        self,
-        upload,
-    ):
-        image_reference, encoding = save_face_image(
-            self.make_face_image(),
-            lambda image_path: SimpleNamespace(
-                tobytes=lambda: b"encoded-face"
-            ),
-        )
-
-        self.assertEqual(
-            image_reference,
-            "cloudinary://face-attendance/student-face",
-        )
-        self.assertEqual(encoding, b"encoded-face")
-        self.assertEqual(upload.call_args.kwargs["type"], "authenticated")
-
-    @override_settings(
-        CLOUDINARY_URL="cloudinary://test:test@face-attendance",
-        IS_VERCEL=True,
-    )
-    @patch("cloudinary.uploader.destroy", return_value={"result": "ok"})
-    def test_deleting_face_photo_removes_cloudinary_asset(self, destroy):
-        delete_face_image("cloudinary://face-attendance/student-face")
-
-        destroy.assert_called_once_with(
-            "face-attendance/student-face",
-            invalidate=True,
-            resource_type="image",
-            type="authenticated",
-        )
-
     def request_signup_code(self, endpoint, email):
         response = self.client.post(endpoint, {"email": email}, format="json")
         self.assertEqual(response.status_code, 200)
@@ -118,6 +78,54 @@ class HealthCheckTests(MongoApiTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "ok"})
         ping.assert_called_once()
+
+
+class VercelFaceImageStorageTests(MongoApiTestCase):
+    @override_settings(
+        CLOUDINARY_URL="cloudinary://test:test@face-attendance",
+        IS_VERCEL=True,
+    )
+    @patch(
+        "cloudinary.uploader.upload",
+        return_value={"public_id": "face-attendance/student-face"},
+    )
+    def test_face_photos_are_persisted_as_authenticated_cloudinary_assets(
+        self,
+        upload,
+    ):
+        image_reference, encoding = save_face_image(
+            self.make_face_image(),
+            lambda image_path: SimpleNamespace(
+                tobytes=lambda: b"encoded-face"
+            ),
+        )
+
+        self.assertEqual(
+            image_reference,
+            "cloudinary://face-attendance/student-face",
+        )
+        self.assertEqual(encoding, b"encoded-face")
+        self.assertEqual(upload.call_args.kwargs["type"], "authenticated")
+
+    @override_settings(IS_VERCEL=True, CLOUDINARY_URL="")
+    def test_vercel_face_upload_requires_persistent_storage_configuration(self):
+        with self.assertRaisesMessage(ImproperlyConfigured, "CLOUDINARY_URL"):
+            save_face_image(self.make_face_image(), lambda image_path: None)
+
+    @override_settings(
+        CLOUDINARY_URL="cloudinary://test:test@face-attendance",
+        IS_VERCEL=True,
+    )
+    @patch("cloudinary.uploader.destroy", return_value={"result": "ok"})
+    def test_deleting_face_photo_removes_cloudinary_asset(self, destroy):
+        delete_face_image("cloudinary://face-attendance/student-face")
+
+        destroy.assert_called_once_with(
+            "face-attendance/student-face",
+            invalidate=True,
+            resource_type="image",
+            type="authenticated",
+        )
 
 
 class StudentRegistrationTests(MongoApiTestCase):
@@ -319,18 +327,8 @@ class AttendanceStorageTests(MongoApiTestCase):
             )
         )
 
-    @patch("face_recognition.face_distance")
-    @patch("face_recognition.face_encodings")
-    @patch("face_recognition.face_locations")
-    @patch("cv2.cvtColor")
-    @patch("cv2.imdecode")
     def test_face_attendance_records_a_match_and_blocks_duplicate(
         self,
-        imdecode,
-        cvt_color,
-        face_locations,
-        face_encodings,
-        face_distance,
     ):
         student = create_student(
             "newstudent",
@@ -342,25 +340,36 @@ class AttendanceStorageTests(MongoApiTestCase):
             student["_id"],
             np.zeros(128, dtype=np.float64).tobytes(),
         )
-        imdecode.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
-        cvt_color.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
-        face_locations.return_value = [(0, 10, 10, 0)]
-        face_encodings.return_value = [np.zeros(128, dtype=np.float64)]
-        face_distance.return_value = np.array([0.1])
-
-        response = self.client.post(
-            reverse("mark_attendance"),
-            {"student_id": student["_id"], "image": "aGVsbG8="},
-            format="json",
+        fake_cv2 = SimpleNamespace(
+            imdecode=Mock(return_value=np.zeros((10, 10, 3), dtype=np.uint8)),
+            IMREAD_COLOR=1,
+            cvtColor=Mock(return_value=np.zeros((10, 10, 3), dtype=np.uint8)),
+            COLOR_BGR2RGB=2,
         )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["status"], "Present")
-
-        duplicate = self.client.post(
-            reverse("mark_attendance"),
-            {"student_id": student["_id"], "image": "aGVsbG8="},
-            format="json",
+        fake_face_recognition = SimpleNamespace(
+            face_locations=Mock(return_value=[(0, 10, 10, 0)]),
+            face_encodings=Mock(
+                return_value=[np.zeros(128, dtype=np.float64)]
+            ),
+            face_distance=Mock(return_value=np.array([0.1])),
         )
+        with patch.dict(
+            sys.modules,
+            {"cv2": fake_cv2, "face_recognition": fake_face_recognition},
+        ):
+            response = self.client.post(
+                reverse("mark_attendance"),
+                {"student_id": student["_id"], "image": "aGVsbG8="},
+                format="json",
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["status"], "Present")
+
+            duplicate = self.client.post(
+                reverse("mark_attendance"),
+                {"student_id": student["_id"], "image": "aGVsbG8="},
+                format="json",
+            )
         self.assertEqual(duplicate.status_code, 400)
         self.assertEqual(duplicate.data["status"], "Already marked")
 

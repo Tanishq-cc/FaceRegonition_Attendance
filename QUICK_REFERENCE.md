@@ -3,8 +3,8 @@
 ## Database
 
 Runtime persistence: MongoDB. Configure `MONGODB_URI` and `MONGODB_NAME` in
-`backend/.env` locally and in the backend hosting project's environment.
-Keep the URI out of source control and frontend configuration.
+`backend/.env` locally and in the backend host's environment. Keep the URI
+out of source control and frontend configuration.
 
 ## Backend
 
@@ -30,8 +30,7 @@ npm start
 ```
 
 For Vercel, set `REACT_APP_API_URL=https://<backend-project>.vercel.app/api/`
-in the frontend project's environment variables, then redeploy. See the
-[Vercel backend guide](./VERCEL_BACKEND_DEPLOYMENT.md).
+in the frontend project's environment settings, then redeploy.
 
 ## Tests
 
@@ -56,5 +55,6 @@ python import_mysql_to_mongodb.py --apply
 ```
 
 The no-flag invocation is read-only. See the
-[production guide](./PRODUCTION_DEPLOYMENT_GUIDE.md) for the full import and
-deployment procedure.
+[production guide](./PRODUCTION_DEPLOYMENT_GUIDE.md) for the full import
+procedure. For Vercel deployment, see
+[VERCEL_BACKEND_DEPLOYMENT.md](./VERCEL_BACKEND_DEPLOYMENT.md).

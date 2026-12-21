@@ -3,7 +3,11 @@ import App from './App';
 import AdminLogin from './components/AdminLogin';
 import StudentSignup from './components/StudentSignup';
 import AdminSignup from './components/AdminSignup';
-import API, { adminAPI, studentAPI } from './services/api';
+import API, {
+  adminAPI,
+  getApiConfigurationError,
+  studentAPI,
+} from './services/api';
 
 beforeEach(() => {
   localStorage.clear();
@@ -17,6 +21,21 @@ test('API uses the current host by default for local session cookies', () => {
   expect(API.defaults.baseURL).toBe(
     `http://${window.location.hostname}:8000/api/`
   );
+});
+
+test('malformed production API URLs produce an actionable error without crashing the app', () => {
+  expect(
+    getApiConfigurationError(
+      'https://https://faceregonitionattendance-ck8l.vercel.app/api/',
+      'https://faceregonitionattendance-ck8l.vercel.app'
+    )
+  ).toMatch(/must point to the Django backend/i);
+  expect(
+    getApiConfigurationError(
+      'https://face-attendance-api.vercel.app/api/',
+      'https://faceregonitionattendance-ck8l.vercel.app'
+    )
+  ).toBe('');
 });
 
 test('student API login maps the backend top-level response', async () => {

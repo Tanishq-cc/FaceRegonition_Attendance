@@ -20,6 +20,7 @@ from rest_framework.permissions import AllowAny, IsAdminUser
 from rest_framework.response import Response
 
 from attendance.models import attendance_records, save_face_encoding
+from ai.face_service import generate_face_encoding
 from mongodb import get_database
 from .authentication import create_access_token
 from .models import (
@@ -52,12 +53,6 @@ logger = logging.getLogger(__name__)
 SIGNUP_CODE_TTL = 600
 SIGNUP_CODE_COOLDOWN = 60
 SIGNUP_CODE_MAX_ATTEMPTS = 5
-
-
-def generate_face_encoding(image_path):
-    from ai.face_service import generate_face_encoding as encode_face
-
-    return encode_face(image_path)
 
 
 def _signup_email_hash(email):
@@ -301,10 +296,9 @@ def _save_student_face(request, account_type):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    uploaded_image = serializer.validated_data["face_image"]
     try:
         image_reference, encoding_bytes = save_face_image(
-            uploaded_image,
+            serializer.validated_data["face_image"],
             generate_face_encoding,
         )
     except ImproperlyConfigured as exc:
