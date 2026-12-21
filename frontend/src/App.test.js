@@ -2,10 +2,16 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import App from './App';
 import StudentSignup from './components/StudentSignup';
 import AdminSignup from './components/AdminSignup';
-import { adminAPI, studentAPI } from './services/api';
+import API, { adminAPI, studentAPI } from './services/api';
 
 beforeEach(() => {
   localStorage.clear();
+});
+
+test('API uses the current host by default for local session cookies', () => {
+  expect(API.defaults.baseURL).toBe(
+    `http://${window.location.hostname}:8000/api/`
+  );
 });
 
 test('student can open signup from student login', () => {

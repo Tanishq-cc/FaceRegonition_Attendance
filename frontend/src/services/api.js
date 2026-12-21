@@ -12,7 +12,10 @@ import axios from 'axios';
 // CONFIGURATION
 // ============================================================================
 
-const API_URL = process.env.REACT_APP_API_URL || 'http://127.0.0.1:8000/api/';
+const API_HOST =
+  typeof window === 'undefined' ? '127.0.0.1' : window.location.hostname;
+export const API_URL =
+  process.env.REACT_APP_API_URL || `http://${API_HOST}:8000/api/`;
 const LOG_LEVEL = process.env.REACT_APP_LOG_LEVEL || 'info';
 
 // ============================================================================

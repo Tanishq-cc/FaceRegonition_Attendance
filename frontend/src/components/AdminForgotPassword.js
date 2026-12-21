@@ -1,8 +1,7 @@
 import React, { useState } from "react";
 import axios from "axios";
+import { API_URL } from "../services/api";
 import "./Auth.css";
-
-const API_URL = process.env.REACT_APP_API_URL || "http://127.0.0.1:8000/api/";
 
 function AdminForgotPassword({ onBack, onSuccess }) {
   const [step, setStep] = useState(1); // Step 1: Request code, Step 2: Reset password
