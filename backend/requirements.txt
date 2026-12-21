@@ -1,6 +1,8 @@
 # Core Django
 Django==5.0.1
 djangorestframework==3.14.0
+gunicorn==23.0.0
+whitenoise==6.9.0
 
 # Database
 mysqlclient==2.2.0

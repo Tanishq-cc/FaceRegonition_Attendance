@@ -238,6 +238,30 @@ REACT_APP_SESSION_TIMEOUT=3600000
 REACT_APP_LOG_LEVEL=info
 ```
 
+### Render API with Vercel Frontend
+
+The backend deployment blueprint is in `render.yaml`. Create a Render Blueprint
+from this repository and provide the prompted `DB_*` values for a MySQL server
+that Render can reach, plus `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, and
+`DEFAULT_FROM_EMAIL`. Do not commit credentials to the repository. For Gmail,
+use an App Password rather than the account password.
+
+The blueprint provisions a paid Render web service and a 1 GB persistent disk
+for uploaded face photos. It sets the current Vercel site as the allowed CORS
+and CSRF origin; update both values in `render.yaml` if the frontend uses a
+different domain.
+
+After Render deploys the API, set this in the Vercel project’s
+**Settings → Environment Variables** and redeploy the frontend:
+
+```ini
+REACT_APP_API_URL=https://<your-render-service>.onrender.com/api/
+```
+
+`frontend/.env.example` contains a localhost URL for local development only.
+The ignored `backend/.env` file configures local runs; it does not configure
+Render or Vercel.
+
 ### Security Settings for Production
 
 **Update `backend/attendance_system/settings.py`**:

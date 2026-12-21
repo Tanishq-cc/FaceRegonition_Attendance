@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core import mail
 from django.core.cache import cache
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from django.contrib.auth.models import User
 from PIL import Image
@@ -15,6 +15,21 @@ from rest_framework.test import APITestCase
 
 from attendance.models import FaceEncoding
 from students.models import Student
+
+
+class HealthCheckTests(SimpleTestCase):
+    @override_settings(
+        SECURE_SSL_REDIRECT=True,
+        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+    )
+    def test_health_endpoint_returns_ok(self):
+        response = self.client.get(
+            "/health/",
+            HTTP_X_FORWARDED_PROTO="https",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
 
 
 class StudentRegistrationTests(APITestCase):
