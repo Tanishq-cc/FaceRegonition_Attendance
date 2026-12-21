@@ -18,6 +18,22 @@ const configuredApiUrl = (process.env.REACT_APP_API_URL || '').trim();
 if (process.env.NODE_ENV === 'production' && !configuredApiUrl) {
   throw new Error('REACT_APP_API_URL must point to the deployed Django API in production.');
 }
+if (process.env.NODE_ENV === 'production' && configuredApiUrl) {
+  let parsedApiUrl;
+  try {
+    parsedApiUrl = new URL(configuredApiUrl);
+  } catch {
+    throw new Error('REACT_APP_API_URL must be an absolute Django backend URL.');
+  }
+  const hasDuplicateScheme = ['http', 'https'].includes(parsedApiUrl.hostname);
+  const pointsToFrontend =
+    typeof window !== 'undefined' && parsedApiUrl.origin === window.location.origin;
+  if (hasDuplicateScheme || pointsToFrontend) {
+    throw new Error(
+      'REACT_APP_API_URL must point to the Django backend, not this frontend URL.'
+    );
+  }
+}
 export const API_URL = configuredApiUrl
   ? `${configuredApiUrl.replace(/\/+$/, '')}/`
   : `http://${API_HOST}:8000/api/`;

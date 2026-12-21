@@ -3,9 +3,6 @@ import csv
 from datetime import date
 from io import BytesIO, StringIO
 
-import cv2
-import face_recognition
-import numpy as np
 from django.http import HttpResponse
 from django.utils import timezone
 from pymongo.errors import DuplicateKeyError
@@ -100,6 +97,10 @@ def mark_attendance(request):
         )
 
     try:
+        import cv2
+        import face_recognition
+        import numpy as np
+
         if "," in image_data:
             image_data = image_data.split(",", 1)[1]
         image_bytes = base64.b64decode(image_data, validate=True)

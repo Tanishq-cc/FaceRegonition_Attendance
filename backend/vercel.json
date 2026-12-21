@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "attendance_system/wsgi.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{venv/**,.venv/**,media/**,staticfiles/**,**/__pycache__/**,**/*.pyc,**/tests.py}"
+    }
+  }
+}

@@ -1,7 +1,6 @@
-import face_recognition
-import numpy as np
-
 def generate_face_encoding(image_path):
+    import face_recognition
+
     image = face_recognition.load_image_file(image_path)
     locations = face_recognition.face_locations(image)
 

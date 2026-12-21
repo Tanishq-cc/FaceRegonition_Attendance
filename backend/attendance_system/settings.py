@@ -24,7 +24,12 @@ if not MONGODB_URI:
             "MONGODB_URI must be configured outside development."
         )
     MONGODB_URI = "mongodb://127.0.0.1:27017/face_attendance"
-MONGODB_NAME = os.getenv("MONGODB_NAME", "face_attendance").strip()
+MONGODB_NAME = os.getenv(
+    "MONGODB_NAME",
+    os.getenv("MONGODB_DATABASE", "face_attendance"),
+).strip()
+CLOUDINARY_URL = os.getenv("CLOUDINARY_URL", "").strip()
+IS_VERCEL = os.getenv("VERCEL") == "1"
 
 # ============================================================================
 # SECURITY SETTINGS - CRITICAL FOR PRODUCTION
@@ -43,9 +48,15 @@ ALLOWED_HOSTS = [
     for host in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
     if host.strip()
 ]
-RENDER_EXTERNAL_HOSTNAME = os.getenv('RENDER_EXTERNAL_HOSTNAME')
-if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
-    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+for deployment_host_variable in (
+    "RENDER_EXTERNAL_HOSTNAME",
+    "VERCEL_URL",
+    "VERCEL_BRANCH_URL",
+    "VERCEL_PROJECT_PRODUCTION_URL",
+):
+    deployment_host = os.getenv(deployment_host_variable)
+    if deployment_host and deployment_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(deployment_host)
 
 # Security settings for production
 if not DEBUG:

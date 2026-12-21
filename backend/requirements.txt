@@ -8,6 +8,7 @@ whitenoise==6.9.0
 pymongo==4.15.3
 dnspython==2.8.0
 PyJWT==2.10.1
+cloudinary==1.48.0
 
 # CORS Headers
 django-cors-headers==4.3.1
@@ -20,7 +21,7 @@ face-recognition-models==0.3.0
 cmake>=3.25,<4
 dlib==20.0.1
 setuptools<81
-numpy==1.24.3
+numpy==1.26.4
 
 # Image Processing
 Pillow==10.1.0

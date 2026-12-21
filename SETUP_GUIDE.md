@@ -63,5 +63,7 @@ The first command is a dry run. The one-time MySQL connector is only used by
 this importer; it is not part of the backend's runtime requirements. Uploaded
 face image files must be copied separately to the configured media storage.
 
-For Render and Atlas setup, follow the
+For Vercel-only deployment without Docker, follow the
+[Vercel backend deployment guide](./VERCEL_BACKEND_DEPLOYMENT.md). For Render
+and Atlas setup, follow the
 [production deployment guide](./PRODUCTION_DEPLOYMENT_GUIDE.md).

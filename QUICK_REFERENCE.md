@@ -3,8 +3,8 @@
 ## Database
 
 Runtime persistence: MongoDB. Configure `MONGODB_URI` and `MONGODB_NAME` in
-`backend/.env` locally and in Render's environment. Keep the URI out of
-source control and frontend configuration.
+`backend/.env` locally and in the backend hosting project's environment.
+Keep the URI out of source control and frontend configuration.
 
 ## Backend
 
@@ -29,7 +29,9 @@ npm install
 npm start
 ```
 
-Vercel needs `REACT_APP_API_URL=https://<render-service>.onrender.com/api/`.
+For Vercel, set `REACT_APP_API_URL=https://<backend-project>.vercel.app/api/`
+in the frontend project's environment variables, then redeploy. See the
+[Vercel backend guide](./VERCEL_BACKEND_DEPLOYMENT.md).
 
 ## Tests
 

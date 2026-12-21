@@ -1,14 +1,15 @@
 import hashlib
 import logging
-import os
 import secrets
 from datetime import timedelta
 from smtplib import SMTPException
 
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
-from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.files.storage import default_storage
+from django.core.exceptions import (
+    ImproperlyConfigured,
+    ValidationError as DjangoValidationError,
+)
 from django.core.mail import send_mail
 from django.core.validators import validate_email
 from django.utils import timezone
@@ -19,7 +20,6 @@ from rest_framework.permissions import AllowAny, IsAdminUser
 from rest_framework.response import Response
 
 from attendance.models import attendance_records, save_face_encoding
-from ai.face_service import generate_face_encoding
 from mongodb import get_database
 from .authentication import create_access_token
 from .models import (
@@ -32,6 +32,7 @@ from .models import (
     delete_student,
     delete_verification_code,
     find_admin_by_login,
+    find_admin_by_username,
     find_student_by_id,
     find_student_by_username,
     list_students,
@@ -43,6 +44,7 @@ from .models import (
     update_student_password,
 )
 from .password_validation import validate_account_password
+from .face_images import delete_face_image, save_face_image
 from .serializers import StudentCreateSerializer
 
 
@@ -50,6 +52,12 @@ logger = logging.getLogger(__name__)
 SIGNUP_CODE_TTL = 600
 SIGNUP_CODE_COOLDOWN = 60
 SIGNUP_CODE_MAX_ATTEMPTS = 5
+
+
+def generate_face_encoding(image_path):
+    from ai.face_service import generate_face_encoding as encode_face
+
+    return encode_face(image_path)
 
 
 def _signup_email_hash(email):
@@ -294,26 +302,28 @@ def _save_student_face(request, account_type):
         )
 
     uploaded_image = serializer.validated_data["face_image"]
-    image_name = default_storage.save(
-        f"faces/{os.path.basename(uploaded_image.name)}",
-        uploaded_image,
-    )
     try:
-        encoding = generate_face_encoding(default_storage.path(image_name))
+        image_reference, encoding_bytes = save_face_image(
+            uploaded_image,
+            generate_face_encoding,
+        )
+    except ImproperlyConfigured as exc:
+        return None, None, Response(
+            {"error": str(exc)},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
     except Exception:
-        logger.exception("Face registration failed for %s", account_type)
-        default_storage.delete(image_name)
+        logger.exception("Face processing or storage failed for %s", account_type)
         return None, None, Response(
             {"error": "Unable to process the face photo. Please try another image."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
-    if encoding is None:
-        default_storage.delete(image_name)
+    if image_reference is None:
         return None, None, Response(
             {"error": "Upload a clear photo containing exactly one face"},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    return serializer.validated_data, (image_name, encoding.tobytes()), None
+    return serializer.validated_data, (image_reference, encoding_bytes), None
 
 
 @api_view(["POST"])
@@ -374,7 +384,7 @@ def student_register(request):
         )
         save_face_encoding(student["_id"], face_data[1])
     except (AccountAlreadyExists, DuplicateKeyError):
-        default_storage.delete(face_data[0])
+        delete_face_image(face_data[0])
         return Response(
             {"error": "Username or email already exists"},
             status=status.HTTP_400_BAD_REQUEST,
@@ -383,7 +393,7 @@ def student_register(request):
         logger.exception("Could not save student registration")
         if student:
             delete_student(student["_id"])
-        default_storage.delete(face_data[0])
+        delete_face_image(face_data[0])
         return Response(
             {"error": "Could not save the student account. Please try again."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -434,7 +444,7 @@ def admin_create_student(request):
     if error_response:
         return error_response
     if len(validated_data["password"]) < 6:
-        default_storage.delete(face_data[0])
+        delete_face_image(face_data[0])
         return Response(
             {"error": "Password must be at least 6 characters long"},
             status=status.HTTP_400_BAD_REQUEST,
@@ -451,7 +461,7 @@ def admin_create_student(request):
         )
         save_face_encoding(student["_id"], face_data[1])
     except (AccountAlreadyExists, DuplicateKeyError):
-        default_storage.delete(face_data[0])
+        delete_face_image(face_data[0])
         return Response(
             {"error": "Username or email already exists"},
             status=status.HTTP_400_BAD_REQUEST,
@@ -460,7 +470,7 @@ def admin_create_student(request):
         logger.exception("Could not save admin-created student")
         if student:
             delete_student(student["_id"])
-        default_storage.delete(face_data[0])
+        delete_face_image(face_data[0])
         return Response(
             {"error": "Could not create the student. Please try again."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -546,7 +556,7 @@ def admin_delete_student(request, student_id):
             status=status.HTTP_404_NOT_FOUND,
         )
     if student.get("face_image"):
-        default_storage.delete(student["face_image"])
+        delete_face_image(student["face_image"])
     return Response(
         {
             "message": "Student deleted successfully",

@@ -61,10 +61,12 @@ encodings; uploaded image files need to be copied separately.
 
 ## Deployment
 
-The Render native-Python and Vercel setup, Atlas environment variables, and
-admin provisioning steps are documented in the
-[production guide](./PRODUCTION_DEPLOYMENT_GUIDE.md). Do not put database
-credentials in frontend variables or source control.
+For Vercel-only deployment without Docker, create a separate Vercel project
+with its Root Directory set to `backend`, then point the existing frontend
+project at its API URL. See the
+[Vercel backend deployment guide](./VERCEL_BACKEND_DEPLOYMENT.md). For
+Render deployment or the one-time MySQL import, see the
+[production guide](./PRODUCTION_DEPLOYMENT_GUIDE.md).
 
 ## Tests
 

@@ -29,6 +29,7 @@ from students.models import (
     find_student_by_username,
     student_password_matches,
 )
+from students.face_images import delete_face_image, save_face_image
 from students.password_validation import validate_account_password
 
 
@@ -54,6 +55,47 @@ class MongoApiTestCase(APISimpleTestCase):
             "face.png",
             image_bytes.getvalue(),
             content_type="image/png",
+        )
+
+    @override_settings(
+        CLOUDINARY_URL="cloudinary://test:test@face-attendance",
+        IS_VERCEL=True,
+    )
+    @patch(
+        "cloudinary.uploader.upload",
+        return_value={"public_id": "face-attendance/student-face"},
+    )
+    def test_face_photos_are_uploaded_as_authenticated_cloudinary_assets(
+        self,
+        upload,
+    ):
+        image_reference, encoding = save_face_image(
+            self.make_face_image(),
+            lambda image_path: SimpleNamespace(
+                tobytes=lambda: b"encoded-face"
+            ),
+        )
+
+        self.assertEqual(
+            image_reference,
+            "cloudinary://face-attendance/student-face",
+        )
+        self.assertEqual(encoding, b"encoded-face")
+        self.assertEqual(upload.call_args.kwargs["type"], "authenticated")
+
+    @override_settings(
+        CLOUDINARY_URL="cloudinary://test:test@face-attendance",
+        IS_VERCEL=True,
+    )
+    @patch("cloudinary.uploader.destroy", return_value={"result": "ok"})
+    def test_deleting_face_photo_removes_cloudinary_asset(self, destroy):
+        delete_face_image("cloudinary://face-attendance/student-face")
+
+        destroy.assert_called_once_with(
+            "face-attendance/student-face",
+            invalidate=True,
+            resource_type="image",
+            type="authenticated",
         )
 
     def request_signup_code(self, endpoint, email):
@@ -277,11 +319,11 @@ class AttendanceStorageTests(MongoApiTestCase):
             )
         )
 
-    @patch("attendance.views.face_recognition.face_distance")
-    @patch("attendance.views.face_recognition.face_encodings")
-    @patch("attendance.views.face_recognition.face_locations")
-    @patch("attendance.views.cv2.cvtColor")
-    @patch("attendance.views.cv2.imdecode")
+    @patch("face_recognition.face_distance")
+    @patch("face_recognition.face_encodings")
+    @patch("face_recognition.face_locations")
+    @patch("cv2.cvtColor")
+    @patch("cv2.imdecode")
     def test_face_attendance_records_a_match_and_blocks_duplicate(
         self,
         imdecode,
