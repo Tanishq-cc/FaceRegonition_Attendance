@@ -23,11 +23,12 @@ DEBUG = (
 )
 MONGODB_URI = os.getenv("MONGODB_URI", "").strip()
 if not MONGODB_URI:
-    if not DEBUG:
+    if DEBUG:
+        MONGODB_URI = "mongodb://127.0.0.1:27017/face_attendance"
+    elif not IS_VERCEL:
         raise ImproperlyConfigured(
             "MONGODB_URI must be configured outside development."
         )
-    MONGODB_URI = "mongodb://127.0.0.1:27017/face_attendance"
 MONGODB_NAME = os.getenv(
     "MONGODB_NAME",
     os.getenv("MONGODB_DATABASE", "face_attendance"),

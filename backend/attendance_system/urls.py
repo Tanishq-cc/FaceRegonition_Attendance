@@ -1,5 +1,6 @@
 import logging
 
+from django.core.exceptions import ImproperlyConfigured
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 def health_check(request):
     try:
         ping_database()
-    except PyMongoError as exc:
+    except (ImproperlyConfigured, PyMongoError) as exc:
         logger.error(
             "MongoDB health check failed (%s, code=%s)",
             type(exc).__name__,

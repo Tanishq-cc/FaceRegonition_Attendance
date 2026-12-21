@@ -99,6 +99,19 @@ class HealthCheckTests(MongoApiTestCase):
         self.assertIn("ServerSelectionTimeoutError", logs.output[0])
         self.assertNotIn("private connection details", logs.output[0])
 
+    @override_settings(MONGODB_URI="", IS_VERCEL=True)
+    @patch(
+        "attendance_system.urls.ping_database",
+        side_effect=ImproperlyConfigured("MONGODB_URI must be configured."),
+    )
+    def test_health_endpoint_reports_missing_vercel_uri_as_unavailable(self, ping):
+        with self.assertLogs("attendance_system.urls", level="ERROR") as logs:
+            response = self.client.get("/health/")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": "unavailable"})
+        self.assertIn("ImproperlyConfigured", logs.output[0])
+
 
 class VercelFaceImageStorageTests(MongoApiTestCase):
     @override_settings(
