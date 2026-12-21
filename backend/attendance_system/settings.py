@@ -16,7 +16,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Load environment variables from .env file (explicitly specify path)
 env_path = BASE_DIR / '.env'
 load_dotenv(dotenv_path=env_path)
-DEBUG = os.getenv('DEBUG', 'False').strip().lower() == 'true'
+IS_VERCEL = os.getenv("VERCEL") == "1"
+DEBUG = (
+    os.getenv('DEBUG', 'False').strip().lower() == 'true'
+    and not IS_VERCEL
+)
 MONGODB_URI = os.getenv("MONGODB_URI", "").strip()
 if not MONGODB_URI:
     if not DEBUG:
@@ -29,7 +33,6 @@ MONGODB_NAME = os.getenv(
     os.getenv("MONGODB_DATABASE", "face_attendance"),
 ).strip()
 CLOUDINARY_URL = os.getenv("CLOUDINARY_URL", "").strip()
-IS_VERCEL = os.getenv("VERCEL") == "1"
 
 # ============================================================================
 # SECURITY SETTINGS - CRITICAL FOR PRODUCTION

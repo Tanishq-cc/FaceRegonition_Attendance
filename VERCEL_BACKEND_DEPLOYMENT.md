@@ -74,7 +74,7 @@ account in a separate Vercel database.
 
 ## Verify
 
-- Open `https://<backend-project>.vercel.app/health/`; expect
+- Open `https://<backend-project>.vercel.app/` or `/health/`; expect
   `{"status":"ok"}` when the function can reach Atlas.
 - Check the backend Vercel function logs if this returns an error or times out.
 - Sign in from the frontend using the admin username or email and password.

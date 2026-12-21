@@ -75,9 +75,15 @@ class HealthCheckTests(MongoApiTestCase):
             "/health/",
             HTTP_X_FORWARDED_PROTO="https",
         )
+        root_response = self.client.get(
+            "/",
+            HTTP_X_FORWARDED_PROTO="https",
+        )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "ok"})
-        ping.assert_called_once()
+        self.assertEqual(root_response.status_code, 200)
+        self.assertEqual(root_response.json(), {"status": "ok"})
+        self.assertEqual(ping.call_count, 2)
 
 
 class VercelFaceImageStorageTests(MongoApiTestCase):
