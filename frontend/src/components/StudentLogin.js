@@ -99,11 +99,6 @@ function StudentLogin({ onLogin, onBack, onForgotPassword, onSignup, successMess
           Back to Role Selection
         </button>
 
-        <div className="demo-hint">
-          <p>Demo credentials:</p>
-          <p>Username: <strong>harsh</strong> | Password: <strong>harsh123</strong></p>
-          <p>Username: <strong>student1</strong> | Password: <strong>pass123</strong></p>
-        </div>
       </div>
     </div>
   );
