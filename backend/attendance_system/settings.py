@@ -7,14 +7,8 @@ from pathlib import Path
 from datetime import timedelta
 import os
 import logging.config
-import sys
 from dotenv import load_dotenv
 from django.core.exceptions import ImproperlyConfigured
-
-if sys.platform == "linux":
-    import pymysql
-
-    pymysql.install_as_MySQLdb()
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -22,13 +16,21 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Load environment variables from .env file (explicitly specify path)
 env_path = BASE_DIR / '.env'
 load_dotenv(dotenv_path=env_path)
+DEBUG = os.getenv('DEBUG', 'False').strip().lower() == 'true'
+MONGODB_URI = os.getenv("MONGODB_URI", "").strip()
+if not MONGODB_URI:
+    if not DEBUG:
+        raise ImproperlyConfigured(
+            "MONGODB_URI must be configured outside development."
+        )
+    MONGODB_URI = "mongodb://127.0.0.1:27017/face_attendance"
+MONGODB_NAME = os.getenv("MONGODB_NAME", "face_attendance").strip()
 
 # ============================================================================
 # SECURITY SETTINGS - CRITICAL FOR PRODUCTION
 # ============================================================================
 
 # Load from .env file, use a development-only fallback for local runs.
-DEBUG = os.getenv('DEBUG', 'False').strip().lower() == 'true'
 SECRET_KEY = os.getenv('SECRET_KEY')
 if not SECRET_KEY:
     if not DEBUG:
@@ -49,8 +51,6 @@ if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = True
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
     SECURE_BROWSER_XSS_FILTER = True
     SECURE_CONTENT_SECURITY_POLICY = {
         'default-src': ("'self'",),
@@ -61,8 +61,6 @@ if not DEBUG:
     SECURE_HSTS_PRELOAD = True
 else:
     SECURE_SSL_REDIRECT = False
-    SESSION_COOKIE_SECURE = False
-    CSRF_COOKIE_SECURE = False
 
 
 # ============================================================================
@@ -70,11 +68,6 @@ else:
 # ============================================================================
 
 INSTALLED_APPS = [
-    'django.contrib.admin',
-    'django.contrib.auth',
-    'django.contrib.contenttypes',
-    'django.contrib.sessions',
-    'django.contrib.messages',
     'django.contrib.staticfiles',
 
     # Third-party apps
@@ -90,11 +83,8 @@ MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'corsheaders.middleware.CorsMiddleware',  # CORS must be early
-    'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
-    'django.contrib.auth.middleware.AuthenticationMiddleware',
-    'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
@@ -147,8 +137,6 @@ TEMPLATES = [
         'OPTIONS': {
             'context_processors': [
                 'django.template.context_processors.request',
-                'django.contrib.auth.context_processors.auth',
-                'django.contrib.messages.context_processors.messages',
             ],
         },
     },
@@ -157,48 +145,12 @@ TEMPLATES = [
 WSGI_APPLICATION = 'attendance_system.wsgi.application'
 
 
-# Database
-# https://docs.djangoproject.com/en/5.2/ref/settings/#databases
-
-if not DEBUG:
-    required_database_settings = (
-        'DB_NAME',
-        'DB_USER',
-        'DB_PASSWORD',
-        'DB_HOST',
-    )
-    missing_database_settings = [
-        key for key in required_database_settings if not os.getenv(key)
-    ]
-    if missing_database_settings:
-        raise ImproperlyConfigured(
-            "Missing production database settings: "
-            + ", ".join(missing_database_settings)
-        )
-    if os.getenv('DB_HOST', '').lower() in {'localhost', '127.0.0.1'}:
-        raise ImproperlyConfigured(
-            "Production DB_HOST must point to a reachable MySQL server."
-        )
-
-database_options = {
-    'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
-    'charset': 'utf8mb4',
-}
-database_ssl_ca = os.getenv('DB_SSL_CA')
-if database_ssl_ca:
-    database_options['ssl'] = {'ca': database_ssl_ca}
-
+# The app stores runtime data in MongoDB through PyMongo. Django's database
+# backend is deliberately a no-op because the framework expects a default
+# DATABASES entry even though this project does not use Django's SQL ORM.
 DATABASES = {
     'default': {
-        'ENGINE': os.getenv('DB_ENGINE', 'django.db.backends.mysql'),
-        'NAME': os.getenv('DB_NAME', 'face_attendance_db'),
-        'USER': os.getenv('DB_USER', 'root'),
-        'PASSWORD': os.getenv('DB_PASSWORD', ''),
-        'HOST': os.getenv('DB_HOST', 'localhost'),
-        'PORT': os.getenv('DB_PORT', '3306'),
-        'CHARSET': 'utf8mb4',
-        'COLLATION': 'utf8mb4_unicode_ci',
-        'OPTIONS': database_options,
+        'ENGINE': 'django.db.backends.dummy',
     }
 }
 
@@ -218,19 +170,6 @@ DEFAULT_FROM_EMAIL = os.getenv(
 ).strip() or EMAIL_HOST_USER or 'webmaster@localhost'
 
 # ============================================================================
-# CACHE CONFIGURATION - For password reset tokens
-# ============================================================================
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'unique-snowflake',
-        'OPTIONS': {
-            'MAX_ENTRIES': 1000
-        }
-    }
-}
-
-
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
 
@@ -276,11 +215,6 @@ STORAGES = {
     },
 }
 
-# Default primary key field type
-# https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
-
-DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-
 MEDIA_URL = '/media/'
 MEDIA_ROOT = Path(os.getenv('MEDIA_ROOT', str(BASE_DIR / 'media')))
 
@@ -289,9 +223,10 @@ MEDIA_ROOT = Path(os.getenv('MEDIA_ROOT', str(BASE_DIR / 'media')))
 # ============================================================================
 
 REST_FRAMEWORK = {
+    'UNAUTHENTICATED_USER': None,
+    'UNAUTHENTICATED_TOKEN': None,
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
-        'rest_framework.authentication.SessionAuthentication',
+        'students.authentication.MongoAdminJWTAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
@@ -317,10 +252,7 @@ REST_FRAMEWORK = {
     }
 }
 
-SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(hours=8),
-    'AUTH_HEADER_TYPES': ('Bearer',),
-}
+JWT_ACCESS_TOKEN_LIFETIME = timedelta(hours=8)
 
 # ============================================================================
 # LOGGING CONFIGURATION

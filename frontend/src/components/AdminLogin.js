@@ -39,11 +39,11 @@ function AdminLogin({ onLogin, onBack, onForgotPassword, onSignup, successMessag
 
         <form onSubmit={handleLogin}>
           <div className="form-group">
-            <label htmlFor="username">Username</label>
+            <label htmlFor="username">Username or email</label>
             <input
               id="username"
               type="text"
-              placeholder="Enter admin username"
+              placeholder="Enter admin username or email"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               disabled={loading}
@@ -88,7 +88,10 @@ function AdminLogin({ onLogin, onBack, onForgotPassword, onSignup, successMessag
 
         <div className="demo-hint">
           <p>Admin signup requires access to the email inbox you provide.</p>
-          <p>Initial setup: <code>python manage.py createsuperuser</code></p>
+          <p>
+            Initial setup (from <code>backend/</code>):{" "}
+            <code>python manage.py create_admin --username admin --email admin@example.com --name "System Admin"</code>
+          </p>
         </div>
       </div>
     </div>

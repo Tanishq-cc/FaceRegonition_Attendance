@@ -102,7 +102,7 @@ cd FaceRegonition_Attendance
 
 ## Project features
 
-- Django backend with a React frontend and MySQL configuration.
+- Django backend with a React frontend and MongoDB Atlas configuration.
 - Student signup requires a face photo and email verification.
 - Admin signup uses email verification and creates staff accounts, not
   superusers. Any person who can verify an email can create a staff account.

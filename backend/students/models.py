@@ -1,189 +1,245 @@
-"""
-Student Model for AI Face Recognition Attendance System
-
-This module defines the Student model with proper validation,
-password hashing, and professional field management.
-"""
-
-from django.db import models
-from django.contrib.auth.hashers import make_password, check_password
-from django.core.exceptions import ValidationError
+from django.contrib.auth.hashers import check_password, make_password
 from django.utils import timezone
-import logging
+from pymongo.errors import DuplicateKeyError
+from pymongo import ReturnDocument
 
-logger = logging.getLogger(__name__)
-
-
-class StudentManager(models.Manager):
-    """Custom manager for Student model with utility methods"""
-    
-    def create_student(self, username, password, name, email, face_image=None):
-        """
-        Create a new student with validated data
-        
-        Args:
-            username (str): Unique username
-            password (str): Plain text password (will be hashed)
-            name (str): Student's full name
-            email (str): Student's email address
-            face_image: Student's face image file
-            
-        Returns:
-            Student: Created student instance
-            
-        Raises:
-            ValidationError: If validation fails
-        """
-        # Validate input
-        if not username or len(username) < 3:
-            raise ValidationError("Username must be at least 3 characters long")
-        if not password or len(password) < 6:
-            raise ValidationError("Password must be at least 6 characters long")
-        if not name or len(name) < 2:
-            raise ValidationError("Name must be at least 2 characters long")
-        if not email or '@' not in email:
-            raise ValidationError("Please provide a valid email address")
-        
-        # Check for duplicate username
-        if self.filter(username=username).exists():
-            raise ValidationError("Username already exists")
-        
-        # Create student
-        student = self.create(username=username, name=name, email=email)
-        student.set_password(password)  # Hash password
-        if face_image:
-            student.face_image = face_image
-        student.save()
-        
-        logger.info(f"New student created: {username}")
-        return student
+from mongodb import get_database, next_id
 
 
-class Student(models.Model):
-    """
-    Student Model
-    
-    Represents a student in the attendance system with secure password
-    management and face recognition capabilities.
-    """
-    
-    # Basic Information
-    username = models.CharField(
-        max_length=50,
-        unique=True,
-        help_text="Unique identifier for the student"
-    )
-    password = models.CharField(
-        max_length=255,
-        help_text="Hashed password"
-    )
-    name = models.CharField(
-        max_length=100,
-        help_text="Student's full name"
-    )
-    email = models.EmailField(
-        unique=True,
-        help_text="Student's email address"
-    )
-    
-    # Face Recognition
-    face_image = models.ImageField(
-        upload_to="faces/",
-        null=True,
-        blank=True,
-        help_text="Student's face image for recognition"
-    )
-    face_encoding = models.TextField(
-        null=True,
-        blank=True,
-        help_text="Serialized face encoding vector"
-    )
-    
-    # Metadata
-    created_at = models.DateTimeField(
-        auto_now_add=True,
-        help_text="Student creation timestamp"
-    )
-    updated_at = models.DateTimeField(
-        auto_now=True,
-        help_text="Last update timestamp"
-    )
-    is_active = models.BooleanField(
-        default=True,
-        help_text="Whether student account is active"
-    )
-    last_login = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="Last login timestamp"
-    )
-    
-    # Custom manager
-    objects = StudentManager()
-    
-    class Meta:
-        db_table = "students"
-        ordering = ['-created_at']
-        indexes = [
-            models.Index(fields=['username']),
-            models.Index(fields=['email']),
-            models.Index(fields=['created_at']),
-        ]
-        verbose_name = "Student"
-        verbose_name_plural = "Students"
-    
-    def set_password(self, raw_password):
-        """Hash and set password securely"""
-        if not raw_password:
-            raise ValidationError("Password cannot be empty")
-        self.password = make_password(raw_password)
-    
-    def check_password(self, raw_password):
-        """Verify password against hash"""
-        return check_password(raw_password, self.password)
-    
-    def save(self, *args, **kwargs):
-        """Save student instance with proper validation"""
-        # Only hash password if not already hashed
-        if self.password and not self.password.startswith("pbkdf2_"):
-            self.set_password(self.password)
-        
-        # Validate email uniqueness before save
-        if Student.objects.filter(email=self.email).exclude(pk=self.pk).exists():
-            raise ValidationError(f"Email {self.email} is already in use")
-        
-        super().save(*args, **kwargs)
-    
-    def update_last_login(self):
-        """Update last login timestamp"""
-        self.last_login = timezone.now()
-        self.save(update_fields=['last_login'])
-    
-    def __str__(self):
-        return f"{self.name} ({self.username})"
-    
-    def __repr__(self):
-        return f"<Student: {self.username}>"
+class AccountAlreadyExists(Exception):
+    pass
 
 
-class SignupVerificationCode(models.Model):
-    ACCOUNT_TYPES = [
-        ("student", "Student"),
-        ("admin", "Admin"),
-    ]
+def _key(value):
+    return value.strip().casefold()
 
-    account_type = models.CharField(max_length=10, choices=ACCOUNT_TYPES)
-    email_hash = models.CharField(max_length=64)
-    encoded_code = models.CharField(max_length=128)
-    created_at = models.DateTimeField(default=timezone.now)
-    expires_at = models.DateTimeField(db_index=True)
-    attempts = models.PositiveSmallIntegerField(default=0)
 
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(
-                fields=["account_type", "email_hash"],
-                name="signup_code_account_email_uniq",
+def find_student_by_id(student_id):
+    try:
+        student_id = int(student_id)
+    except (TypeError, ValueError):
+        return None
+    return get_database().students.find_one({"_id": student_id})
+
+
+def find_student_by_username(username):
+    return get_database().students.find_one({"username_key": _key(username)})
+
+
+def student_exists(username=None, email=None):
+    query = []
+    if username:
+        query.append({"username_key": _key(username)})
+    if email:
+        query.append({"email_key": _key(email)})
+    if not query:
+        return False
+    return get_database().students.find_one({"$or": query}, {"_id": 1}) is not None
+
+
+def create_student(
+    username,
+    password,
+    name,
+    email,
+    face_image=None,
+    face_encoding=None,
+):
+    now = timezone.now()
+    student = {
+        "_id": next_id("students"),
+        "username": username.strip(),
+        "username_key": _key(username),
+        "password": make_password(password),
+        "name": name.strip(),
+        "email": email.strip(),
+        "face_image": face_image,
+        "face_encoding": face_encoding,
+        "created_at": now,
+        "updated_at": now,
+        "is_active": True,
+        "last_login": None,
+    }
+    if email.strip():
+        student["email_key"] = _key(email)
+    try:
+        get_database().students.insert_one(student)
+    except DuplicateKeyError as exc:
+        raise AccountAlreadyExists from exc
+    return student
+
+
+def student_password_matches(student, raw_password):
+    return bool(
+        student
+        and student.get("is_active", True)
+        and check_password(raw_password, student["password"])
+    )
+
+
+def update_student_password(student_id, raw_password):
+    return get_database().students.update_one(
+        {"_id": int(student_id)},
+        {
+            "$set": {
+                "password": make_password(raw_password),
+                "updated_at": timezone.now(),
+            }
+        },
+    ).matched_count == 1
+
+
+def update_student_last_login(student_id):
+    get_database().students.update_one(
+        {"_id": int(student_id)},
+        {"$set": {"last_login": timezone.now(), "updated_at": timezone.now()}},
+    )
+
+
+def list_students(sort_by="created_at", descending=True):
+    direction = -1 if descending else 1
+    return list(get_database().students.find().sort(sort_by, direction))
+
+
+def delete_student(student_id):
+    database = get_database()
+    student = database.students.find_one_and_delete({"_id": int(student_id)})
+    if student:
+        database.attendance.delete_many({"student_id": int(student_id)})
+        database.face_encodings.delete_one({"student_id": int(student_id)})
+    return student
+
+
+def find_admin_by_id(admin_id):
+    try:
+        admin_id = int(admin_id)
+    except (TypeError, ValueError):
+        return None
+    return get_database().admin_users.find_one({"_id": admin_id})
+
+
+def find_admin_by_username(username):
+    return get_database().admin_users.find_one({"username_key": _key(username)})
+
+
+def find_admin_by_login(login):
+    login_key = _key(login)
+    return get_database().admin_users.find_one(
+        {"$or": [{"username_key": login_key}, {"email_key": login_key}]}
+    )
+
+
+def admin_exists(username=None, email=None):
+    query = []
+    if username:
+        query.append({"username_key": _key(username)})
+    if email:
+        query.append({"email_key": _key(email)})
+    if not query:
+        return False
+    return (
+        get_database().admin_users.find_one({"$or": query}, {"_id": 1})
+        is not None
+    )
+
+
+def create_admin(
+    username,
+    name,
+    email,
+    password,
+    is_superuser=False,
+    password_is_hashed=False,
+):
+    admin = {
+        "_id": next_id("admin_users"),
+        "username": username.strip(),
+        "username_key": _key(username),
+        "name": name.strip(),
+        "email": email.strip(),
+        "password": password if password_is_hashed else make_password(password),
+        "is_active": True,
+        "is_staff": True,
+        "is_superuser": is_superuser,
+        "date_joined": timezone.now(),
+        "last_login": None,
+    }
+    if email.strip():
+        admin["email_key"] = _key(email)
+    try:
+        get_database().admin_users.insert_one(admin)
+    except DuplicateKeyError as exc:
+        raise AccountAlreadyExists from exc
+    return admin
+
+
+def admin_password_matches(admin, raw_password):
+    return bool(
+        admin
+        and admin.get("is_active", True)
+        and admin.get("is_staff", False)
+        and check_password(raw_password, admin["password"])
+    )
+
+
+def update_admin_password(admin_id, raw_password):
+    return get_database().admin_users.update_one(
+        {"_id": int(admin_id)},
+        {"$set": {"password": make_password(raw_password)}},
+    ).matched_count == 1
+
+
+def save_verification_code(key, account_type, encoded_code, now, expires_at):
+    get_database().verification_codes.replace_one(
+        {"_id": key},
+        {
+            "_id": key,
+            "account_type": account_type,
+            "encoded_code": encoded_code,
+            "created_at": now,
+            "expires_at": expires_at,
+            "attempts": 0,
+        },
+        upsert=True,
+    )
+
+
+def delete_verification_code(key):
+    get_database().verification_codes.delete_one({"_id": key})
+
+
+def check_verification_code(key, supplied_code, now, max_attempts=5):
+    collection = get_database().verification_codes
+    record = collection.find_one({"_id": key})
+    if not record:
+        return False
+    if record["expires_at"] <= now or record["attempts"] >= max_attempts:
+        collection.delete_one({"_id": key, "attempts": record["attempts"]})
+        return False
+
+    if not isinstance(supplied_code, str) or not check_password(
+        supplied_code, record["encoded_code"]
+    ):
+        updated = collection.find_one_and_update(
+            {
+                "_id": key,
+                "attempts": record["attempts"],
+                "expires_at": {"$gt": now},
+            },
+            {"$inc": {"attempts": 1}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated and updated["attempts"] >= max_attempts:
+            collection.delete_one(
+                {"_id": key, "attempts": updated["attempts"]}
             )
-        ]
+        return False
 
+    return collection.delete_one(
+        {
+            "_id": key,
+            "attempts": record["attempts"],
+            "encoded_code": record["encoded_code"],
+            "expires_at": {"$gt": now},
+        }
+    ).deleted_count == 1

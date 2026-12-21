@@ -8,8 +8,6 @@ WORKDIR /app
 # Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
-    default-libmysqlclient-dev \
-    pkg-config \
     cmake \
     && rm -rf /var/lib/apt/lists/*
 
@@ -25,7 +23,6 @@ WORKDIR /app
 # Install runtime dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gosu \
-    libmariadb3 \
     libgl1 \
     libglib2.0-0 \
     libsm6 \

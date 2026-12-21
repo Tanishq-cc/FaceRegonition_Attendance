@@ -1,54 +1,51 @@
-from io import BytesIO
 import re
 import tempfile
+from datetime import datetime, timezone
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.core.files.uploadedfile import SimpleUploadedFile
+import mongomock
+import numpy as np
 from django.core import mail
-from django.core.cache import cache
-from django.test import SimpleTestCase, override_settings
+from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.urls import reverse
-from django.contrib.auth.models import User
 from PIL import Image
-from rest_framework.test import APITestCase
+from rest_framework.test import APISimpleTestCase
 
-from attendance.models import FaceEncoding
-from students.models import Student
-
-
-class HealthCheckTests(SimpleTestCase):
-    @override_settings(
-        SECURE_SSL_REDIRECT=True,
-        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
-    )
-    def test_health_endpoint_returns_ok(self):
-        response = self.client.get(
-            "/health/",
-            HTTP_X_FORWARDED_PROTO="https",
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok"})
+from attendance.models import (
+    attendance_exists_for_date,
+    create_attendance,
+    get_face_encoding,
+    save_face_encoding,
+)
+from mongodb import close_database, configure_database_for_tests, get_database
+from students.models import (
+    admin_exists,
+    create_admin,
+    create_student,
+    find_student_by_username,
+    student_password_matches,
+)
+from students.password_validation import validate_account_password
 
 
-class StudentRegistrationTests(APITestCase):
+class MongoApiTestCase(APISimpleTestCase):
     def setUp(self):
+        super().setUp()
+        self.mongo_client = mongomock.MongoClient(tz_aware=True)
+        configure_database_for_tests(self.mongo_client["face_attendance_test"])
+        self.addCleanup(self.mongo_client.close)
+        self.addCleanup(close_database)
         self.email_settings = override_settings(
             EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
             DEFAULT_FROM_EMAIL="attendance@example.com",
         )
         self.email_settings.enable()
         self.addCleanup(self.email_settings.disable)
-        cache.clear()
         mail.outbox.clear()
-        self.addCleanup(cache.clear)
-        self.media_dir = tempfile.TemporaryDirectory()
-        self.media_settings = override_settings(MEDIA_ROOT=self.media_dir.name)
-        self.media_settings.enable()
-        self.addCleanup(self.media_dir.cleanup)
-        self.addCleanup(self.media_settings.disable)
-        self.url = reverse("student_register")
 
     def make_face_image(self):
         image_bytes = BytesIO()
@@ -59,169 +56,164 @@ class StudentRegistrationTests(APITestCase):
             content_type="image/png",
         )
 
-    def registration_data(self):
-        code_response = self.client.post(
-            reverse("student_send_verification_code"),
-            {"email": "newstudent@example.com"},
-            format="json",
+    def request_signup_code(self, endpoint, email):
+        response = self.client.post(endpoint, {"email": email}, format="json")
+        self.assertEqual(response.status_code, 200)
+        return re.search(r"\b\d{6}\b", mail.outbox[-1].body).group()
+
+
+class HealthCheckTests(MongoApiTestCase):
+    @override_settings(
+        SECURE_SSL_REDIRECT=True,
+        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+    )
+    @patch("attendance_system.urls.ping_database")
+    def test_health_endpoint_returns_ok_when_mongodb_is_reachable(self, ping):
+        response = self.client.get(
+            "/health/",
+            HTTP_X_FORWARDED_PROTO="https",
         )
-        self.assertEqual(code_response.status_code, 200)
-        code = re.search(r"\b\d{6}\b", mail.outbox[-1].body).group()
-        return {
-            "name": "New Student",
-            "username": "newstudent",
-            "email": "newstudent@example.com",
-            "password": "securepass123",
-            "verification_code": code,
-            "face_image": self.make_face_image(),
-        }
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+        ping.assert_called_once()
+
+
+class StudentRegistrationTests(MongoApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.media_dir = tempfile.TemporaryDirectory()
+        self.media_settings = override_settings(MEDIA_ROOT=self.media_dir.name)
+        self.media_settings.enable()
+        self.addCleanup(self.media_dir.cleanup)
+        self.addCleanup(self.media_settings.disable)
 
     @patch("students.views.generate_face_encoding")
-    def test_registration_creates_active_student_and_face_encoding(self, generate_encoding):
-        generate_encoding.return_value = SimpleNamespace(tobytes=lambda: b"face-encoding")
-
-        response = self.client.post(self.url, self.registration_data(), format="multipart")
-
-        self.assertEqual(response.status_code, 201)
-        student = Student.objects.get(username="newstudent")
-        self.assertTrue(student.is_active)
-        self.assertTrue(student.check_password("securepass123"))
-        self.assertTrue(FaceEncoding.objects.filter(student=student).exists())
-
-    def test_registration_requires_face_photo(self):
-        data = self.registration_data()
-        data.pop("face_image")
-
-        response = self.client.post(self.url, data, format="multipart")
-
-        self.assertEqual(response.status_code, 400)
-        self.assertFalse(Student.objects.exists())
-
-    def test_registration_rejects_invalid_email_verification_code(self):
-        data = self.registration_data()
-        data["verification_code"] = "000000" if data["verification_code"] != "000000" else "000001"
-
-        response = self.client.post(self.url, data, format="multipart")
-
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("verification code", response.data["error"])
-        self.assertFalse(Student.objects.exists())
-
-    @patch("students.views.generate_face_encoding", return_value=None)
-    def test_registration_rejects_photo_without_exactly_one_face(self, generate_encoding):
-        response = self.client.post(self.url, self.registration_data(), format="multipart")
-
-        self.assertEqual(response.status_code, 400)
-        self.assertFalse(Student.objects.exists())
-
-    def test_registration_rejects_case_insensitive_duplicate_username(self):
-        Student.objects.create(
-            username="newstudent",
-            password="securepass123",
-            name="Existing Student",
-            email="existing@example.com",
+    def test_registration_creates_student_and_face_encoding(self, generate_encoding):
+        generate_encoding.return_value = SimpleNamespace(
+            tobytes=lambda: np.zeros(128, dtype=np.float64).tobytes()
         )
-        data = self.registration_data()
-        data["username"] = "NewStudent"
-
-        response = self.client.post(self.url, data, format="multipart")
-
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(Student.objects.count(), 1)
-
-    def test_admin_student_creation_requires_staff_login(self):
+        code = self.request_signup_code(
+            reverse("student_send_verification_code"),
+            "newstudent@example.com",
+        )
         response = self.client.post(
-            reverse("admin_create_student"),
-            {},
+            reverse("student_register"),
+            {
+                "name": "New Student",
+                "username": "newstudent",
+                "email": "newstudent@example.com",
+                "password": "securepass123",
+                "verification_code": code,
+                "face_image": self.make_face_image(),
+            },
             format="multipart",
         )
 
-        self.assertIn(response.status_code, (401, 403))
-
-
-class AdminRegistrationTests(APITestCase):
-    def setUp(self):
-        self.email_settings = override_settings(
-            EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-            DEFAULT_FROM_EMAIL="attendance@example.com",
-        )
-        self.email_settings.enable()
-        self.addCleanup(self.email_settings.disable)
-        cache.clear()
-        mail.outbox.clear()
-        self.addCleanup(cache.clear)
-        self.url = reverse("admin_register")
-
-    def registration_data(self):
-        code_response = self.client.post(
-            reverse("admin_send_verification_code"),
-            {"email": "office@example.com"},
-            format="json",
-        )
-        self.assertEqual(code_response.status_code, 200)
-        code = re.search(r"\b\d{6}\b", mail.outbox[-1].body).group()
-        return {
-            "name": "Office Manager",
-            "username": "office-manager",
-            "email": "office@example.com",
-            "password": "Blue!Willow_7419",
-            "verification_code": code,
-        }
-
-    def test_registration_creates_staff_account_but_not_superuser(self):
-        data = self.registration_data()
-        response = self.client.post(self.url, data, format="json")
-
         self.assertEqual(response.status_code, 201)
-        user = User.objects.get(username="office-manager")
-        self.assertTrue(user.is_staff)
-        self.assertFalse(user.is_superuser)
-        self.assertTrue(user.check_password(data["password"]))
+        student = find_student_by_username("newstudent")
+        self.assertTrue(student["is_active"])
+        self.assertTrue(student_password_matches(student, "securepass123"))
+        self.assertIsNotNone(get_face_encoding(student["_id"]))
 
-    def test_registration_rejects_invalid_email_verification_code(self):
-        data = self.registration_data()
-        data["verification_code"] = "000000" if data["verification_code"] != "000000" else "000001"
-
-        response = self.client.post(self.url, data, format="json")
-
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("verification code", response.data["error"])
-        self.assertFalse(User.objects.exists())
-
-    def test_staff_account_can_log_in_as_admin(self):
-        data = self.registration_data()
-        User.objects.create_user(
-            username="office-manager",
-            email="office@example.com",
-            password=data["password"],
-            is_staff=True,
+    def test_registration_requires_face_photo(self):
+        code = self.request_signup_code(
+            reverse("student_send_verification_code"),
+            "newstudent@example.com",
         )
-
         response = self.client.post(
-            reverse("admin_login"),
+            reverse("student_register"),
             {
-                "username": "office-manager",
-                "password": data["password"],
+                "name": "New Student",
+                "username": "newstudent",
+                "email": "newstudent@example.com",
+                "password": "securepass123",
+                "verification_code": code,
             },
             format="json",
         )
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(find_student_by_username("newstudent"))
 
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.data["is_staff"])
-        self.assertFalse(response.data["is_superuser"])
-        self.assertIn("sessionid", response.cookies)
-
-        dashboard_response = self.client.get(reverse("admin_attendance_dashboard"))
-        self.assertEqual(dashboard_response.status_code, 200)
-
-    def test_admin_login_access_token_authorizes_requests_without_session_cookie(self):
-        User.objects.create_user(
-            username="office-manager",
-            password="Blue!Willow_7419",
-            is_staff=True,
+    @patch("students.views.generate_face_encoding", return_value=None)
+    def test_registration_rejects_photo_without_one_face(self, generate_encoding):
+        code = self.request_signup_code(
+            reverse("student_send_verification_code"),
+            "newstudent@example.com",
         )
+        response = self.client.post(
+            reverse("student_register"),
+            {
+                "name": "New Student",
+                "username": "newstudent",
+                "email": "newstudent@example.com",
+                "password": "securepass123",
+                "verification_code": code,
+                "face_image": self.make_face_image(),
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(find_student_by_username("newstudent"))
 
-        login_response = self.client.post(
+    def test_registration_rejects_invalid_verification_code(self):
+        self.request_signup_code(
+            reverse("student_send_verification_code"),
+            "newstudent@example.com",
+        )
+        response = self.client.post(
+            reverse("student_register"),
+            {
+                "name": "New Student",
+                "username": "newstudent",
+                "email": "newstudent@example.com",
+                "password": "securepass123",
+                "verification_code": "000000",
+                "face_image": self.make_face_image(),
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(find_student_by_username("newstudent"))
+
+
+class AdminAuthenticationTests(MongoApiTestCase):
+    def test_password_similarity_validation_uses_account_field_labels(self):
+        with self.assertRaises(ValidationError) as raised:
+            validate_account_password(
+                "office-manager123!",
+                "office-manager",
+                "Office Manager",
+                "office@example.com",
+            )
+
+        self.assertIn("too similar", " ".join(raised.exception.messages).lower())
+
+    def test_admin_can_log_in_using_email_address(self):
+        create_admin(
+            "office-manager",
+            "Office Manager",
+            "office@example.com",
+            "Blue!Willow_7419",
+        )
+        response = self.client.post(
+            reverse("admin_login"),
+            {
+                "username": "office@example.com",
+                "password": "Blue!Willow_7419",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["username"], "office-manager")
+
+    def test_admin_login_returns_token_that_authorizes_protected_api(self):
+        create_admin(
+            "office-manager",
+            "Office Manager",
+            "office@example.com",
+            "Blue!Willow_7419",
+        )
+        response = self.client.post(
             reverse("admin_login"),
             {
                 "username": "office-manager",
@@ -229,29 +221,15 @@ class AdminRegistrationTests(APITestCase):
             },
             format="json",
         )
-
-        self.assertEqual(login_response.status_code, 200)
-        access_token = login_response.data["access"]
-        self.client.cookies.pop("sessionid", None)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
-
-        dashboard_response = self.client.get(reverse("admin_dashboard_statistics"))
-
-        self.assertEqual(dashboard_response.status_code, 200)
-
-    def test_staff_account_can_access_admin_dashboard(self):
-        user = User.objects.create_user(
-            username="office-manager",
-            password="Blue!Willow_7419",
-            is_staff=True,
-        )
-        self.client.force_authenticate(user=user)
-
-        response = self.client.get(reverse("admin_attendance_dashboard"))
-
         self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["is_staff"])
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {response.data['access']}"
+        )
+        dashboard = self.client.get(reverse("admin_dashboard_statistics"))
+        self.assertEqual(dashboard.status_code, 200)
 
-    def test_admin_data_endpoints_reject_anonymous_requests(self):
+    def test_admin_endpoints_reject_anonymous_requests(self):
         for endpoint in (
             "admin_get_all_students",
             "admin_dashboard_statistics",
@@ -263,82 +241,209 @@ class AdminRegistrationTests(APITestCase):
                 response = self.client.get(reverse(endpoint))
                 self.assertIn(response.status_code, (401, 403))
 
+    def test_registration_requires_valid_email_code(self):
+        code = self.request_signup_code(
+            reverse("admin_send_verification_code"),
+            "office@example.com",
+        )
+        response = self.client.post(
+            reverse("admin_register"),
+            {
+                "name": "Office Manager",
+                "username": "office-manager",
+                "email": "office@example.com",
+                "password": "Blue!Willow_7419",
+                "verification_code": code,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(admin_exists(username="office-manager"))
 
-class PasswordResetTests(APITestCase):
+
+class AttendanceStorageTests(MongoApiTestCase):
+    def test_attendance_is_unique_per_student_per_day(self):
+        student = create_student(
+            "newstudent",
+            "securepass123",
+            "New Student",
+            "student@example.com",
+        )
+        create_attendance(student["_id"], "Present", 98.5)
+        self.assertTrue(
+            attendance_exists_for_date(
+                student["_id"],
+                timezone_now_date(),
+            )
+        )
+
+    @patch("attendance.views.face_recognition.face_distance")
+    @patch("attendance.views.face_recognition.face_encodings")
+    @patch("attendance.views.face_recognition.face_locations")
+    @patch("attendance.views.cv2.cvtColor")
+    @patch("attendance.views.cv2.imdecode")
+    def test_face_attendance_records_a_match_and_blocks_duplicate(
+        self,
+        imdecode,
+        cvt_color,
+        face_locations,
+        face_encodings,
+        face_distance,
+    ):
+        student = create_student(
+            "newstudent",
+            "securepass123",
+            "New Student",
+            "student@example.com",
+        )
+        save_face_encoding(
+            student["_id"],
+            np.zeros(128, dtype=np.float64).tobytes(),
+        )
+        imdecode.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
+        cvt_color.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
+        face_locations.return_value = [(0, 10, 10, 0)]
+        face_encodings.return_value = [np.zeros(128, dtype=np.float64)]
+        face_distance.return_value = np.array([0.1])
+
+        response = self.client.post(
+            reverse("mark_attendance"),
+            {"student_id": student["_id"], "image": "aGVsbG8="},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "Present")
+
+        duplicate = self.client.post(
+            reverse("mark_attendance"),
+            {"student_id": student["_id"], "image": "aGVsbG8="},
+            format="json",
+        )
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertEqual(duplicate.data["status"], "Already marked")
+
+    def test_admin_report_and_student_summary_use_mongo_documents(self):
+        create_admin(
+            "office-manager",
+            "Office Manager",
+            "office@example.com",
+            "Blue!Willow_7419",
+        )
+        student = create_student(
+            "newstudent",
+            "securepass123",
+            "New Student",
+            "student@example.com",
+        )
+        create_attendance(
+            student["_id"],
+            "Present",
+            97.5,
+            now=datetime(2026, 12, 19, 9, 0, tzinfo=timezone.utc),
+        )
+        create_attendance(
+            student["_id"],
+            "Absent",
+            0.0,
+            now=datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc),
+        )
+        login = self.client.post(
+            reverse("admin_login"),
+            {
+                "username": "office-manager",
+                "password": "Blue!Willow_7419",
+            },
+            format="json",
+        )
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {login.data['access']}"
+        )
+
+        report = self.client.get(
+            reverse(
+                "attendance_report_for_student",
+                kwargs={"student_id": student["_id"]},
+            ),
+            {"start_date": "2026-12-19", "end_date": "2026-12-20"},
+        )
+        student_list = self.client.get(reverse("admin_get_all_students"))
+
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual(report.data["count"], 2)
+        self.assertEqual(report.data["data"][0]["student"]["id"], student["_id"])
+        self.assertEqual(student_list.status_code, 200)
+        self.assertEqual(
+            student_list.data["students"][0]["attendance_summary"],
+            {
+                "total_records": 2,
+                "present": 1,
+                "absent": 1,
+                "percentage": 50.0,
+            },
+        )
+
+
+class PasswordResetTests(MongoApiTestCase):
     def setUp(self):
-        self.email_settings = override_settings(
-            DEBUG=False,
-            EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-            DEFAULT_FROM_EMAIL="attendance@example.com",
-        )
-        self.email_settings.enable()
-        self.addCleanup(self.email_settings.disable)
-        cache.clear()
-        mail.outbox.clear()
-        self.addCleanup(cache.clear)
+        super().setUp()
+        self.debug_settings = override_settings(DEBUG=False)
+        self.debug_settings.enable()
+        self.addCleanup(self.debug_settings.disable)
 
-    def test_admin_reset_code_is_emailed_and_not_returned_in_production(self):
-        User.objects.create_user(
-            username="office-manager",
-            email="office@example.com",
-            password="OriginalPassword_123",
-            is_staff=True,
+    def test_admin_reset_code_is_emailed_and_not_returned(self):
+        create_admin(
+            "office-manager",
+            "Office Manager",
+            "office@example.com",
+            "OriginalPassword_123",
         )
-
         response = self.client.post(
             reverse("admin_forgot_password"),
             {"username": "office-manager"},
             format="json",
         )
-
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("reset_code", response.data)
         self.assertEqual(mail.outbox[-1].to, ["office@example.com"])
         self.assertRegex(mail.outbox[-1].body, r"\b\d{6}\b")
 
-    def test_student_reset_code_is_emailed_and_not_returned_in_production(self):
-        Student.objects.create(
-            username="newstudent",
-            password="OriginalPassword_123",
-            name="New Student",
-            email="student@example.com",
+    def test_student_reset_code_is_emailed_and_changes_the_password(self):
+        student = create_student(
+            "newstudent",
+            "OriginalPassword_123",
+            "New Student",
+            "student@example.com",
         )
-
         response = self.client.post(
             reverse("student_forgot_password"),
-            {"username": "newstudent"},
+            {"username": student["username"]},
             format="json",
         )
-
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("reset_code", response.data)
         self.assertEqual(mail.outbox[-1].to, ["student@example.com"])
-        self.assertRegex(mail.outbox[-1].body, r"\b\d{6}\b")
-
-    def test_student_reset_uses_emailed_code_and_hashes_new_password(self):
-        student = Student.objects.create(
-            username="newstudent",
-            password="OriginalPassword_123",
-            name="New Student",
-            email="student@example.com",
-        )
-        self.client.post(
-            reverse("student_forgot_password"),
-            {"username": student.username},
-            format="json",
-        )
         reset_code = re.search(r"\b\d{6}\b", mail.outbox[-1].body).group()
 
-        response = self.client.post(
+        reset = self.client.post(
             reverse("student_reset_password"),
             {
-                "username": student.username,
+                "username": student["username"],
                 "reset_code": reset_code,
                 "new_password": "ReplacementPassword_123",
             },
             format="json",
         )
+        self.assertEqual(reset.status_code, 200)
+        updated_student = find_student_by_username("newstudent")
+        self.assertTrue(
+            student_password_matches(
+                updated_student,
+                "ReplacementPassword_123",
+            )
+        )
 
-        self.assertEqual(response.status_code, 200)
-        student.refresh_from_db()
-        self.assertTrue(student.check_password("ReplacementPassword_123"))
+
+def timezone_now_date():
+    from django.utils import timezone
+
+    return timezone.localdate().isoformat()

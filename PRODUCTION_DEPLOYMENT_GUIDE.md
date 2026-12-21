@@ -1,609 +1,151 @@
-# AI Face Recognition Attendance System - Production Deployment Guide
+# MongoDB Atlas Deployment Guide
 
-## 📋 Table of Contents
+This project uses MongoDB Atlas for application data. The live Django API uses
+PyMongo directly; it does not use Django's SQL ORM, SQL migrations, or the
+built-in Django admin site. The React admin dashboard remains the management
+interface.
 
-1. [Overview](#overview)
-2. [System Architecture](#system-architecture)
-3. [Prerequisites](#prerequisites)
-4. [Installation](#installation)
-5. [Configuration](#configuration)
-6. [Deployment](#deployment)
-7. [API Documentation](#api-documentation)
-8. [Troubleshooting](#troubleshooting)
-9. [Security Guidelines](#security-guidelines)
+## 1. Prepare MongoDB Atlas
 
----
+1. Create an Atlas cluster and database user.
+2. Configure Atlas Network Access to allow the Render service to connect. Use
+   the provider's current Render egress-IP guidance; avoid broad public access
+   when a narrower allowlist is available.
+3. Copy the Atlas SRV connection string and replace its placeholder credentials
+   with the database user's credentials. Do not commit or paste this URI into
+   source files.
+4. Use a new, empty database for the first import. Back it up before rerunning
+   an import against a database that already contains data.
 
-## Overview
-
-The **AI Face Recognition Attendance System** is a full-stack, production-grade application that automates attendance tracking using facial recognition technology. It provides:
-
-- **Face Recognition**: Automatic attendance marking via facial recognition
-- **Admin Dashboard**: Full CRUD operations for student management
-- **Real-time Monitoring**: Live attendance tracking and reporting
-- **Secure Authentication**: Role-based access control (Student/Admin)
-- **Professional UI**: Enterprise-grade user interface
-- **RESTful API**: Well-documented API endpoints
-- **Database Management**: MySQL backend with proper relationship modeling
-
-**Technology Stack**:
-- **Backend**: Django 5.0.1, Django REST Framework
-- **Frontend**: React.js with professional UI components
-- **Database**: MySQL
-- **Face Recognition**: face_recognition library, OpenCV, NumPy
-- **Deployment**: Render native Python runtime with an external managed MySQL database
-
----
-
-## System Architecture
-
-### High-Level Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                        Frontend (React)                      │
-│  ┌──────────────┬─────────────────┬──────────────────────┐  │
-│  │ Role Select  │ Student Portal   │ Admin Dashboard      │  │
-│  ├──────────────┼─────────────────┼──────────────────────┤  │
-│  │ - Login      │ - Attendance     │ - Student CRUD       │  │
-│  │ - Registration│ - My Records     │ - Statistics         │  │
-│  │              │ - Reports        │ - Monitoring         │  │
-│  └──────────────┴─────────────────┴──────────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
-                           │
-                (RESTful API - JSON)
-                           │
-┌─────────────────────────────────────────────────────────────┐
-│                    API Layer (Django)                        │
-│  ┌────────────┬──────────────┬────────────┬──────────────┐  │
-│  │ Students   │ Attendance   │ Users      │ Face Service │  │
-│  ├────────────┼──────────────┼────────────┼──────────────┤  │
-│  │ Register   │ Mark         │ Login      │ Capture      │  │
-│  │ Login      │ Report       │ Dashboard  │ Recognition  │  │
-│  │ Profile    │ History      │            │ Encoding     │  │
-│  └────────────┴──────────────┴────────────┴──────────────┘  │
-└─────────────────────────────────────────────────────────────┘
-                           │
-                     Database (MySQL)
-                           │
-         ┌──────────────────┼──────────────────┐
-         │                  │                  │
-      Students           Attendance        Encoding
-      (username, pwd)   (student, date)   (vectors)
-```
-
-### Database Schema
-
-**Students Table**
-```
-- id (PK)
-- username (UNIQUE)
-- password (hashed)
-- name
-- email (UNIQUE)
-- face_image (ImageField)
-- face_encoding
-- created_at
-- updated_at
-- is_active
-- last_login
-```
-
-**Attendance Table**
-```
-- id (PK)
-- student_id (FK → Students)
-- attendance_date
-- status (present/absent)
-- confidence_score
-- created_at
-```
-
----
-
-## Prerequisites
-
-### System Requirements
-- **Python**: 3.11.18 for the Render deployment
-- **Node.js**: 14.0 or higher (for React frontend)
-- **MySQL**: 5.7 or higher
-- **RAM**: 4GB minimum
-- **Storage**: 2GB minimum
-- **OS**: Linux/macOS/Windows
-
-Install the exact, platform-specific backend dependency set from
-[`backend/requirements.txt`](./backend/requirements.txt). It keeps the desktop
-OpenCV package for local development and selects headless OpenCV plus the
-PyMySQL adapter on Linux; the MySQL schema and migrations remain unchanged.
-
----
-
-## Installation
-
-### Step 1: Clone Repository
-
-```bash
-git clone <repository-url>
-cd AI_Face_Attendance_System
-```
-
-### Step 2: Backend Setup
-
-```bash
-cd backend
-
-# Create virtual environment
-python -m venv venv
-
-# Activate virtual environment
-# On Windows:
-venv\Scripts\activate
-# On macOS/Linux:
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Create .env file
-cp .env.example .env
-# Edit .env with your configuration
-```
-
-### Step 3: Database Setup
-
-```bash
-# Create MySQL database
-mysql -u root -p
-CREATE DATABASE face_attendance_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-EXIT;
-
-# Run migrations
-python manage.py makemigrations
-python manage.py migrate
-
-# Create superuser (admin)
-python manage.py createsuperuser
-
-# Create test students (optional)
-python manage.py create_test_students
-```
-
-### Step 4: Frontend Setup
-
-```bash
-cd ../frontend
-
-# Install dependencies
-npm install
-
-# Create .env file
-cp .env.example .env
-# Edit .env with your API URL
-
-# Start development server
-npm start
-```
-
----
-
-## Configuration
-
-### Backend Configuration (.env)
+Runtime settings:
 
 ```ini
-# Local Django Settings
-DEBUG=True
-SECRET_KEY=your-local-development-key
-ALLOWED_HOSTS=localhost,127.0.0.1
-
-# Database
-DB_ENGINE=django.db.backends.mysql
-DB_NAME=face_attendance_db
-DB_USER=root
-DB_PASSWORD=your-secure-password
-DB_HOST=localhost
-DB_PORT=3306
-
-# Local CORS / CSRF origins
-CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
-CSRF_TRUSTED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
-
-# Face Recognition
-FACE_ENCODING_MODEL=hog  # or 'cnn' for better accuracy
-MIN_CONFIDENCE_THRESHOLD=0.6
-
-# API Settings
-API_RATE_LIMIT=100/hour
-SESSION_TIMEOUT=3600
+MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority
+MONGODB_NAME=face_attendance
 ```
 
-### Frontend Configuration (.env)
+URL-encode special characters in the database user's password.
 
-```ini
-REACT_APP_API_URL=http://your-api-url:8000/api/
-REACT_APP_ENVIRONMENT=production
-REACT_APP_SESSION_TIMEOUT=3600000
-REACT_APP_LOG_LEVEL=info
+## 2. Import existing MySQL data (one time)
+
+The application no longer uses MySQL. The isolated importer is retained only
+to transfer existing student, admin, attendance, face-encoding, and unexpired
+signup-code records. It preserves numeric IDs and Django password hashes.
+
+The ignored `backend/.env` file now keeps the old database values under
+`LEGACY_DB_*` names for this import and has a `MONGODB_URI` setting. Set that
+URI to the Atlas destination before importing. The importer does not print
+credentials or copy uploaded image files.
+
+```bash
+cd migration-tools
+python -m pip install -r requirements.txt
+python import_mysql_to_mongodb.py
+python import_mysql_to_mongodb.py --apply
 ```
 
-### Render Native Python API with Vercel Frontend
+The first invocation is a read-only dry run that reports record counts. Check
+the counts before running `--apply`. The import is idempotent by source ID but
+replaces matching MongoDB documents, so use a fresh target database unless
+you intend to overwrite colliding IDs.
 
-The root `render.yaml` deploys Django from `backend/` with Render's native
-Python runtime; it does not use Docker. Pin the runtime to Python 3.11.18 to
-match the tested local backend environment. The build installs the Python
-requirements and collects Django static files. Render runs migrations before
-deploying and starts Gunicorn on the platform-provided `$PORT`.
+Student image paths are preserved in MongoDB, but image files are not. Copy
+the existing `backend/media/` contents to the Render persistent disk under
+`/var/data/`, preserving the relative `faces/...` paths.
 
-Render does not provision a managed MySQL database in this Blueprint. Use an
-external managed MySQL service (for example Aiven or AWS RDS), and set the
-prompted `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, and `DB_PORT` values
-on the Render service. If the provider requires a CA certificate, add
-`DB_SSL_CA` as the certificate's path in the service environment. Do not use
-`localhost` for the production database host.
+The standalone MySQL connector exists only in
+[`migration-tools/requirements.txt`](./migration-tools/requirements.txt); it
+is not installed by the Django application or Render build.
 
-The Blueprint uses a paid Render web service with a 1 GB persistent disk
-mounted at `/var/data`; `MEDIA_ROOT` points there so uploaded face photos
-survive deploys and restarts. WhiteNoise serves collected static files.
-Update the Blueprint's `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` values
-if the Vercel URL changes. Set SMTP values in Render's environment to enable
-email verification; use an email-provider App Password, never the mailbox
-password.
+## 3. Deploy Django on Render
 
-After creating the Render service, set the following in the Vercel project
-under **Settings → Environment Variables**, then redeploy:
+Create a Render Blueprint from the repository. The root
+[`render.yaml`](./render.yaml) configures the native Python runtime, Gunicorn,
+static-file collection, a persistent media disk, and the health endpoint.
+There is no SQL migration command in the deployment.
+
+Set these Render environment variables:
+
+| Variable | Value |
+|---|---|
+| `MONGODB_URI` | Atlas connection string; keep it secret |
+| `MONGODB_NAME` | `face_attendance` (or your chosen database name) |
+| `SECRET_KEY` | Generated by the Blueprint |
+| `DEBUG` | `False` |
+| `MEDIA_ROOT` | `/var/data` |
+| `CORS_ALLOWED_ORIGINS` | Your exact Vercel site origin |
+| `CSRF_TRUSTED_ORIGINS` | Your exact Vercel site origin |
+| `EMAIL_HOST_USER` | SMTP account |
+| `EMAIL_HOST_PASSWORD` | SMTP provider app password |
+| `DEFAULT_FROM_EMAIL` | Verified sender address |
+
+Render also receives the SMTP host, port, and TLS settings from the Blueprint.
+Update the Vercel origin values in `render.yaml` if the deployed frontend URL
+changes.
+
+After the backend is healthy, create the initial admin account in the Render
+Shell. The password is prompted interactively and is not passed on the command
+line:
+
+From the Render Shell's backend working directory, run:
+
+```bash
+python manage.py create_admin --username admin --email admin@example.com --name "System Admin"
+```
+
+Replace the example account details. The Django built-in `/admin/` site is
+intentionally not enabled; use the existing React admin login/dashboard.
+
+## 4. Configure Vercel
+
+In Vercel **Settings → Environment Variables**, set the production variable
+below, then redeploy the frontend:
 
 ```ini
 REACT_APP_API_URL=https://<your-render-service>.onrender.com/api/
 ```
 
-The production frontend throws a clear configuration error if
-`REACT_APP_API_URL` is missing, rather than silently sending requests to the
-Vercel host. Local development keeps using
-`http://<current-local-host>:8000/api/` by default.
+Local development defaults to `http://<current-browser-host>:8000/api/`.
+Production fails clearly if `REACT_APP_API_URL` is missing rather than
+silently sending API calls to Vercel itself.
 
-Admin login returns an eight-hour JWT access token for protected API requests,
-so Vercel-to-Render authentication does not depend on third-party session
-cookies. Session authentication remains enabled for local development and the
-Django admin. Create the production admin in the Render Shell, which connects
-to the production database:
+## 5. Local development and checks
+
+Set `MONGODB_URI` in `backend/.env` to either a local MongoDB instance or your
+Atlas URI. Do not share that value publicly.
 
 ```bash
-python manage.py createsuperuser
+cd backend
+python -m pip install -r requirements.txt
+python manage.py check
+python manage.py runserver
 ```
 
-Production student accounts are also separate from local accounts; register
-them against the deployed API or migrate the data deliberately. The ignored
-`backend/.env` only configures local runs and does not configure Render or
-Vercel.
-
-### Security Settings for Production
-
-Production settings are read from the hosting environment. The Render
-Blueprint sets `DEBUG=False`, a generated `SECRET_KEY`, the Vercel origins,
-MySQL connection variables, and the media disk path. Admin API calls use
-short-lived bearer tokens; do not put account credentials in frontend
-environment variables.
-
-
----
-
-## Deployment
-
-### Option 1: Traditional Server (Ubuntu/Debian)
+In another terminal:
 
 ```bash
-# 1. Update system
-sudo apt update && sudo apt upgrade -y
-
-# 2. Install dependencies
-sudo apt install python3.10 python3.10-venv python3-pip nginx mysql-server git -y
-
-# 3. Clone repository
-cd /var/www
-sudo git clone <repository-url>
-sudo chown -R www-data:www-data AI_Face_Attendance_System
-
-# 4. Setup backend
-cd AI_Face_Attendance_System/backend
-python3.10 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-python manage.py migrate
-python manage.py collectstatic --noinput
-
-# 5. Setup Gunicorn
-pip install gunicorn
-gunicorn attendance_system.wsgi:application --bind 0.0.0.0:8000 --workers 4
-
-# 6. Setup Nginx reverse proxy
-sudo nano /etc/nginx/sites-available/attendance-system
+cd frontend
+npm install
+npm start
 ```
 
-**Nginx Configuration**:
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-
-    location /api/ {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-
-    location /media/ {
-        alias /var/www/AI_Face_Attendance_System/backend/media/;
-    }
-
-    location /static/ {
-        alias /var/www/AI_Face_Attendance_System/backend/static/;
-    }
-
-    location / {
-        proxy_pass http://127.0.0.1:3000;
-    }
-}
-```
-
-### Option 2: Docker Deployment
+MongoDB-focused tests use an in-memory mock:
 
 ```bash
-# Build Docker images
-docker-compose build
-
-# Start services
-docker-compose up -d
-
-# Run migrations
-docker-compose exec backend python manage.py migrate
-
-# Create superuser
-docker-compose exec backend python manage.py createsuperuser
+cd backend
+python -m pip install -r requirements-test.txt
+python manage.py test students.tests
 ```
 
----
+## Authentication and data notes
 
-## API Documentation
-
-### Authentication Endpoints
-
-#### Student Login
-```
-POST /api/students/login/
-Content-Type: application/json
-
-Request:
-{
-  "username": "student_001",
-  "password": "password123"
-}
-
-Response:
-{
-  "id": 1,
-  "student_id": 1,
-  "username": "student_001",
-  "name": "John Doe",
-  "email": "john@example.com"
-}
-```
-
-#### Admin Login
-```
-POST /api/students/admin/login/
-Content-Type: application/json
-
-Request:
-{
-  "username": "admin_user",
-  "password": "admin_password"
-}
-
-Response:
-{
-  "id": 1,
-  "username": "admin_user",
-  "email": "admin@example.com",
-  "is_staff": true,
-  "is_superuser": true,
-  "access": "<short-lived-jwt>"
-}
-```
-
-### Student Management Endpoints
-
-#### Get All Students (Admin Only)
-```
-GET /api/students/admin/students/
-Authorization: Bearer <token>
-
-Response:
-{
-  "success": true,
-  "data": [
-    {
-      "id": 1,
-      "username": "student_001",
-      "name": "John Doe",
-      "email": "john@example.com",
-      "attendance_summary": {
-        "total_records": 20,
-        "present": 18,
-        "absent": 2,
-        "percentage": 90.0
-      }
-    }
-  ]
-}
-```
-
-#### Delete Student (Admin Only)
-```
-DELETE /api/students/admin/delete/<student_id>/
-Authorization: Bearer <token>
-
-Response:
-{
-  "success": true,
-  "message": "Student deleted successfully"
-}
-```
-
-#### Get Statistics (Admin Only)
-```
-GET /api/students/admin/statistics/
-Authorization: Bearer <token>
-
-Response:
-{
-  "success": true,
-  "data": {
-    "total_students": 100,
-    "total_attendance_records": 2000,
-    "present_count": 1900,
-    "absent_count": 100,
-    "average_attendance_percentage": 95.0
-  }
-}
-```
-
-### Attendance Endpoints
-
-#### Mark Attendance
-```
-POST /api/attendance/mark/
-Content-Type: application/json
-
-Request:
-{
-  "student_id": 1,
-  "image": "base64_encoded_image"
-}
-
-Response:
-{
-  "success": true,
-  "attendance": {
-    "id": 1,
-    "student_id": 1,
-    "date": "2024-01-30",
-    "status": "present",
-    "confidence_score": 0.95
-  }
-}
-```
-
-#### Get Attendance Report
-```
-GET /api/attendance/report/<student_id>/?start_date=2024-01-01&end_date=2024-01-31
-Authorization: Bearer <token>
-
-Response:
-{
-  "success": true,
-  "data": {
-    "student": {...},
-    "records": [...]
-  }
-}
-```
-
----
-
-## Troubleshooting
-
-### Issue: Face Recognition Not Working
-
-**Solution**:
-```bash
-# Install face_recognition with proper dependencies
-pip install --no-cache-dir face-recognition
-
-# On macOS with M1/M2:
-conda install -c conda-forge face-recognition
-```
-
-### Issue: Database Connection Error
-
-**Solution**:
-```bash
-# Check MySQL is running
-sudo service mysql status
-
-# Reset MySQL password if needed
-mysql -u root
-ALTER USER 'root'@'localhost' IDENTIFIED BY 'new_password';
-```
-
-### Issue: CORS Errors
-
-**Solution**:
-- Update CORS_ALLOWED_ORIGINS in `.env`
-- Clear browser cache
-- Check frontend API_URL in `.env`
-
-### Issue: Static Files Not Loading
-
-**Solution**:
-```bash
-python manage.py collectstatic --noinput
-# Verify STATIC_ROOT in settings
-```
-
----
-
-## Security Guidelines
-
-### 1. Secret Key Management
-- Generate a strong secret key: `python -c 'from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())'`
-- Never commit `.env` files to Git
-- Use different keys for development and production
-
-### 2. Password Security
-- Enforce strong passwords (minimum 8 characters)
-- Use HTTPS in production
-- Implement rate limiting on login endpoints
-
-### 3. Database Security
-- Use strong database passwords
-- Restrict database user permissions
-- Regular database backups
-- Enable MySQL SSL connections
-
-### 4. CORS Configuration
-- Whitelist only trusted domains
-- Disallow wildcard origins in production
-- Use environment-specific configurations
-
-### 5. API Security
-- Implement JWT tokens
-- Use API rate limiting (enabled by default)
-- Validate all input data
-- Sanitize image uploads
-- Log all API errors
-
-### 6. File Upload Security
-- Validate file types (images only)
-- Limit file size (max 10MB)
-- Scan uploaded files for malware
-- Store files outside web root
-
----
-
-## Support & Documentation
-
-- **API Documentation**: `/api/docs/` (Swagger)
-- **Admin Panel**: `/admin/`
-- **GitHub Issues**: Report bugs and feature requests
-- **Email Support**: your-project@example.com
-
----
-
-## License
-
-This project is licensed under the MIT License - see LICENSE file for details.
-
----
-
-**Last Updated**: January 30, 2025  
-**Version**: 1.0.0
+- Admin accounts are stored in MongoDB and authenticate with eight-hour JWT
+  bearer tokens. Student passwords continue to use Django password hashing.
+- Existing local and production account data is not automatically copied; run
+  the one-time importer against the correct MySQL source before switching
+  traffic.
+- Face encodings remain binary MongoDB documents; face-recognition and
+  OpenCV dependencies are retained.
+- MongoDB collections and indexes are created by the application at startup
+  on first database use. There are no Django SQL migrations to run.
+- Reset and signup codes are stored hashed in MongoDB with expiry indexes.
